@@ -92,12 +92,12 @@ function ArrowDecorator({ positions }) {
     const decorator = L.polylineDecorator(polyline, {
       patterns: [
         {
-          offset: '25px',
-          repeat: '80px',
+          offset: '45px',
+          repeat: '160px',
           symbol: L.Symbol.arrowHead({
-            pixelSize: 10,
+            pixelSize: 8,
             polygon: false,
-            pathOptions: { stroke: true, weight: 2, color: '#3b82f6' }
+            pathOptions: { stroke: true, weight: 2, color: '#2563eb', opacity: 0.75 }
           })
         }
       ]
@@ -275,9 +275,9 @@ function FleetDashboard() {
               <>
                 <Polyline 
                   positions={locations.map(loc => [loc.latitude, loc.longitude])} 
-                  color="#2563eb"
-                  weight={3}
-                  opacity={0.8}
+                  color="#334155"
+                  weight={2}
+                  opacity={0.45}
                 />
                 <ArrowDecorator positions={locations.map(loc => [loc.latitude, loc.longitude])} />
                 {locations.map((loc, index) => {
