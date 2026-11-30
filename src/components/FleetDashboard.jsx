@@ -8,6 +8,14 @@ import L from 'leaflet';
 import 'leaflet-polylinedecorator';
 import '../index.css';
 
+function getDisplayStatus(loc) {
+  const base = (loc.status || '').split('#')[0] || loc.status || '';
+  const val = String(loc.raw_event_data?.parameterValue ?? '').trim();
+  if (base === 'ENGINE_ON' && val === '0') return 'ENGINE_OFF';
+  if (base === 'Low Fuel Level') return val === '0' ? 'Low Fuel Cleared' : 'Low Fuel Alert';
+  return base;
+}
+
 // Custom lightweight Leaflet divIcons (Option C: Key Events + Breadcrumbs + JCB End Icon)
 function createMarkerIcon({ isStart, isEnd, statusName, isSelected }) {
   const ring = isSelected
@@ -68,6 +76,26 @@ function createMarkerIcon({ isStart, isEnd, statusName, isSelected }) {
       iconAnchor: [7, 7],
       popupAnchor: [0, -8],
       html: `<div style="width:14px;height:14px;border-radius:50%;background:#f59e0b;border:2px solid #ffffff;${ring}"></div>`
+    });
+  }
+
+  if (upper === 'LOW FUEL ALERT') {
+    return L.divIcon({
+      className: '',
+      iconSize: [18, 18],
+      iconAnchor: [9, 9],
+      popupAnchor: [0, -10],
+      html: `<div style="width:18px;height:18px;border-radius:50%;background:#dc2626;border:2px solid #ffffff;color:#ffffff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;${ring}">!</div>`
+    });
+  }
+
+  if (upper === 'LOW FUEL CLEARED') {
+    return L.divIcon({
+      className: '',
+      iconSize: [14, 14],
+      iconAnchor: [7, 7],
+      popupAnchor: [0, -8],
+      html: `<div style="width:14px;height:14px;border-radius:50%;background:#14b8a6;border:2px solid #ffffff;${ring}"></div>`
     });
   }
 
@@ -230,8 +258,17 @@ function FleetDashboard() {
                 </thead>
                 <tbody>
                   {locations.map((loc, index) => {
-                    const statusName = loc.status.split('#')[0] || loc.status;
+                    const statusName = getDisplayStatus(loc);
                     const isSelected = selectedLocation && selectedLocation.id === loc.id;
+                    const dotColor = statusName === 'ENGINE_ON'
+                      ? 'bg-green-500'
+                      : statusName === 'ENGINE_OFF'
+                      ? 'bg-amber-500'
+                      : statusName === 'Low Fuel Alert'
+                      ? 'bg-red-500'
+                      : statusName === 'Low Fuel Cleared'
+                      ? 'bg-teal-500'
+                      : 'bg-blue-500';
                     return (
                       <tr 
                         key={loc.id} 
@@ -245,7 +282,7 @@ function FleetDashboard() {
                         <td className="px-4 md:px-6 py-3 md:py-4 text-slate-600">{index + 1}</td>
                         <td className="px-4 md:px-6 py-3 md:py-4 font-semibold text-slate-800 truncate max-w-[120px] md:max-w-none">{statusName}</td>
                         <td className="px-4 md:px-6 py-3 md:py-4">
-                          <div className={`w-2 h-2 md:w-2.5 md:h-2.5 rounded-full ${statusName.includes('ENGINE_ON') ? 'bg-green-500' : 'bg-blue-500'}`}></div>
+                          <div className={`w-2 h-2 md:w-2.5 md:h-2.5 rounded-full ${dotColor}`}></div>
                         </td>
                         <td className="px-4 md:px-6 py-3 md:py-4 text-slate-500 tracking-wide font-medium">{new Date(loc.timestamp).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
                       </tr>
@@ -280,12 +317,12 @@ function FleetDashboard() {
                 />
                 <ArrowDecorator positions={locations.map(loc => [loc.latitude, loc.longitude])} />
                 {locations.map((loc, index) => {
-                  const statusName = loc.status.split('#')[0] || loc.status;
+                  const statusName = getDisplayStatus(loc);
                   const isStart = index === 0;
                   const isEnd = index === locations.length - 1;
                   const isSelected = selectedLocation && selectedLocation.id === loc.id;
                   const markerIcon = createMarkerIcon({ isStart, isEnd, statusName, isSelected });
-                  const zIndexOffset = isEnd ? 1000 : isSelected ? 900 : isStart ? 500 : (statusName.includes('ENGINE') ? 200 : 0);
+                  const zIndexOffset = isEnd ? 1000 : isSelected ? 900 : isStart ? 500 : statusName === 'Low Fuel Alert' ? 400 : (statusName.includes('ENGINE') || statusName === 'Low Fuel Cleared' ? 200 : 0);
 
                   return (
                     <Marker 
