@@ -175,10 +175,9 @@ function FleetDashboard() {
     const day = String(selectedDate.getDate()).padStart(2, '0');
     const dateString = `${year}-${month}-${day}`;
 
-    // In PostgreSQL, we query by comparing the date part of the timestamp
-    // We add 'T00:00:00' and 'T23:59:59' to get the full day's range
-    const startOfDay = `${dateString}T00:00:00Z`;
-    const endOfDay = `${dateString}T23:59:59Z`;
+    // Query the full IST day (00:00:00 IST to 23:59:59 IST)
+    const startOfDay = `${dateString}T00:00:00+05:30`;
+    const endOfDay = `${dateString}T23:59:59+05:30`;
 
     const { data, error } = await supabase
       .from('machine_locations')
