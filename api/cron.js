@@ -49,7 +49,8 @@ async function saveToSupabase(data, dateString) {
   
   const formattedData = data.map(event => ({
     machine_id: SERIAL_NUMBER,
-    timestamp: new Date(event.transactionTime + " UTC").toISOString(),
+    // JCB returns transactionTime in IST with no timezone label; tag as +05:30 before converting to UTC
+    timestamp: new Date(event.transactionTime.trim().replace(' ', 'T').replace(/\.\d+$/, '') + '+05:30').toISOString(),
     latitude: parseFloat(event.latitude),
     longitude: parseFloat(event.longitude),
     status: event.parameterName,
@@ -77,8 +78,8 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: "Unauthorized. Invalid CRON_SECRET." });
     }
 
-    // 2. Fetch Data for Today
-    const dateString = new Date().toISOString().split('T')[0];
+    // 2. Fetch Data for Today (in IST, YYYY-MM-DD)
+    const dateString = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const data = await fetchLocationData(JCB_TOKEN_ID, dateString);
     
     // 3. Save Data to Supabase
