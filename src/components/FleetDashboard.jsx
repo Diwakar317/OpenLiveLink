@@ -8,34 +8,79 @@ import L from 'leaflet';
 import 'leaflet-polylinedecorator';
 import '../index.css';
 
-// Fix for default Leaflet marker icons in React
-import icon from 'leaflet/dist/images/marker-icon.png';
-import iconShadow from 'leaflet/dist/images/marker-shadow.png';
-let DefaultIcon = L.icon({
-    iconUrl: icon,
-    shadowUrl: iconShadow,
-    iconSize: [25, 41],
-    iconAnchor: [12, 41]
-});
-L.Marker.prototype.options.icon = DefaultIcon;
+// Custom lightweight Leaflet divIcons (Option C: Key Events + Breadcrumbs + JCB End Icon)
+function createMarkerIcon({ isStart, isEnd, statusName, isSelected }) {
+  const ring = isSelected
+    ? 'box-shadow: 0 0 0 4px rgba(234, 179, 8, 0.6), 0 2px 6px rgba(0,0,0,0.35);'
+    : 'box-shadow: 0 1px 4px rgba(0,0,0,0.3);';
 
-const greenIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-  shadowSize: [41, 41]
-});
+  if (isEnd) {
+    // JCB backhoe loader silhouette inside a white & dark-bordered badge with a yellow halo
+    return L.divIcon({
+      className: '',
+      iconSize: [40, 40],
+      iconAnchor: [20, 20],
+      popupAnchor: [0, -20],
+      html: `<div style="width:40px;height:40px;border-radius:50%;background:rgba(250,204,21,0.28);display:flex;align-items:center;justify-content:center;">
+        <div style="width:32px;height:32px;border-radius:50%;background:#ffffff;border:2.2px solid #1e293b;display:flex;align-items:center;justify-content:center;${ring}">
+          <svg viewBox="0 0 30 24" width="24" height="20">
+            <path d="M 6 15 L 2 8 L 6 5 L 8 9" fill="none" stroke="#eab308" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M 2 8 L 0 11 L 3 12 Z" fill="#1e293b"/>
+            <path d="M 20 14 L 27 11 L 29 17 L 25 18 Z" fill="#1e293b"/>
+            <path d="M 19 13 L 26 12" fill="none" stroke="#eab308" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M 7 16 L 7 11 L 10 5 L 17 5 L 18 11 L 21 12 L 21 16 Z" fill="#facc15" stroke="#1e293b" stroke-width="1.2" stroke-linejoin="round"/>
+            <polygon points="10.8,6.5 16,6.5 16.6,10.5 9.8,10.5" fill="#334155"/>
+            <circle cx="10" cy="17.5" r="3.4" fill="#1e293b"/>
+            <circle cx="10" cy="17.5" r="1.4" fill="#facc15"/>
+            <circle cx="19" cy="18" r="2.6" fill="#1e293b"/>
+            <circle cx="19" cy="18" r="1" fill="#facc15"/>
+          </svg>
+        </div>
+      </div>`
+    });
+  }
 
-const redIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-  shadowSize: [41, 41]
-});
+  if (isStart) {
+    return L.divIcon({
+      className: '',
+      iconSize: [24, 24],
+      iconAnchor: [12, 12],
+      popupAnchor: [0, -13],
+      html: `<div style="width:24px;height:24px;border-radius:50%;background:#16a34a;border:2.2px solid #ffffff;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;${ring}">S</div>`
+    });
+  }
+
+  const upper = statusName.toUpperCase();
+  if (upper.includes('ENGINE_ON')) {
+    return L.divIcon({
+      className: '',
+      iconSize: [14, 14],
+      iconAnchor: [7, 7],
+      popupAnchor: [0, -8],
+      html: `<div style="width:14px;height:14px;border-radius:50%;background:#16a34a;border:2px solid #ffffff;${ring}"></div>`
+    });
+  }
+
+  if (upper.includes('ENGINE_OFF')) {
+    return L.divIcon({
+      className: '',
+      iconSize: [14, 14],
+      iconAnchor: [7, 7],
+      popupAnchor: [0, -8],
+      html: `<div style="width:14px;height:14px;border-radius:50%;background:#f59e0b;border:2px solid #ffffff;${ring}"></div>`
+    });
+  }
+
+  // Breadcrumb for routine 10-minute reports
+  const size = isSelected ? 14 : 9;
+  return L.divIcon({
+    className: '',
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -6],
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:#ffffff;border:2px solid #2563eb;${ring}"></div>`
+  });
+}
 
 function ArrowDecorator({ positions }) {
   const map = useMap();
@@ -230,23 +275,25 @@ function FleetDashboard() {
               <>
                 <Polyline 
                   positions={locations.map(loc => [loc.latitude, loc.longitude])} 
-                  color="#000000" // Thin faint black line
-                  weight={2}
-                  opacity={0.4}
+                  color="#2563eb"
+                  weight={3}
+                  opacity={0.8}
                 />
                 <ArrowDecorator positions={locations.map(loc => [loc.latitude, loc.longitude])} />
                 {locations.map((loc, index) => {
                   const statusName = loc.status.split('#')[0] || loc.status;
-                  
-                  let markerIcon = DefaultIcon;
-                  if (index === 0) markerIcon = greenIcon; // Start of the route
-                  else if (index === locations.length - 1) markerIcon = redIcon; // End of the route
+                  const isStart = index === 0;
+                  const isEnd = index === locations.length - 1;
+                  const isSelected = selectedLocation && selectedLocation.id === loc.id;
+                  const markerIcon = createMarkerIcon({ isStart, isEnd, statusName, isSelected });
+                  const zIndexOffset = isEnd ? 1000 : isSelected ? 900 : isStart ? 500 : (statusName.includes('ENGINE') ? 200 : 0);
 
                   return (
                     <Marker 
                       key={loc.id} 
                       position={[loc.latitude, loc.longitude]} 
                       icon={markerIcon}
+                      zIndexOffset={zIndexOffset}
                       ref={(ref) => {
                         if (ref) {
                           markerRefs.current[loc.id] = ref;
