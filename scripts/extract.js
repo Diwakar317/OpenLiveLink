@@ -75,7 +75,11 @@ async function saveToSupabase(data, dateString) {
   // Format the data to match our Supabase schema
   const formattedData = data.map(event => ({
     machine_id: SERIAL_NUMBER,
-    timestamp: new Date(event.transactionTime + " UTC").toISOString(), // Adjust timezone if necessary, JCB usually returns UTC or local
+    // JCB returns transactionTime as IST (e.g. "2026-11-30 19:56:27.0") with no
+    // timezone label. We explicitly tag it as +05:30 so JavaScript converts it
+    // to true UTC before storing. This keeps Supabase timestamps correct on any
+    // machine (local IST dev box or UTC GitHub Actions runner).
+    timestamp: new Date(event.transactionTime.trim().replace(' ', 'T').replace(/\.\d+$/, '') + '+05:30').toISOString(),
     latitude: parseFloat(event.latitude),
     longitude: parseFloat(event.longitude),
     status: event.parameterName,

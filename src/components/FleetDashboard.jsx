@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet';
 import DatePicker from 'react-datepicker';
@@ -203,7 +203,7 @@ function FleetDashboard() {
                         <td className="px-4 md:px-6 py-3 md:py-4">
                           <div className={`w-2 h-2 md:w-2.5 md:h-2.5 rounded-full ${statusName.includes('ENGINE_ON') ? 'bg-green-500' : 'bg-blue-500'}`}></div>
                         </td>
-                        <td className="px-4 md:px-6 py-3 md:py-4 text-slate-500 tracking-wide font-medium">{new Date(loc.timestamp).toLocaleTimeString()}</td>
+                        <td className="px-4 md:px-6 py-3 md:py-4 text-slate-500 tracking-wide font-medium">{new Date(loc.timestamp).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
                       </tr>
                     );
                   })}
@@ -256,7 +256,7 @@ function FleetDashboard() {
                       <Popup autoPan={false} className="custom-popup">
                         <div className="font-sans bg-white p-2 text-slate-800 rounded-md shadow-sm">
                           <b className="text-yellow-600 text-lg">Step {index + 1}</b><br/>
-                          <span className="text-slate-500 text-xs uppercase tracking-wider">Time:</span> {new Date(loc.timestamp).toLocaleTimeString()}<br/>
+                          <span className="text-slate-500 text-xs uppercase tracking-wider">Time:</span> {new Date(loc.timestamp).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' })}<br/>
                           <span className="text-slate-500 text-xs uppercase tracking-wider">Status:</span> <b className="text-slate-900">{statusName}</b>
                         </div>
                       </Popup>
