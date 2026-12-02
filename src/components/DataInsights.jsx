@@ -16,9 +16,50 @@ function DataInsights() {
   const [view, setView] = useState('fuel'); // 'fuel' | 'hours'
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-11
+  const [availableMonths, setAvailableMonths] = useState(() => [
+    { year: now.getFullYear(), month: now.getMonth(), key: `${now.getFullYear()}-${now.getMonth()}`, label: `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}` },
+  ]);
   const [recordsByDate, setRecordsByDate] = useState({});
   const [selectedDate, setSelectedDate] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  // Fetch oldest date (1 row) to populate available months in the dropdown
+  useEffect(() => {
+    const fetchMonthRange = async () => {
+      const { data } = await supabase
+        .from('machine_daily_insights')
+        .select('date')
+        .order('date', { ascending: true })
+        .limit(1);
+
+      const curY = now.getFullYear();
+      const curM = now.getMonth();
+      let minY = curY;
+      let minM = curM;
+
+      if (data?.[0]?.date) {
+        const [oy, om] = data[0].date.split('-').map(Number);
+        minY = oy;
+        minM = om - 1;
+      }
+
+      const list = [];
+      let y = curY;
+      let m = curM;
+      while (y > minY || (y === minY && m >= minM)) {
+        list.push({
+          year: y,
+          month: m,
+          key: `${y}-${m}`,
+          label: `${MONTH_NAMES[m]} ${y}`,
+        });
+        if (m === 0) { y--; m = 11; } else { m--; }
+      }
+      if (list.length > 0) setAvailableMonths(list);
+    };
+
+    fetchMonthRange();
+  }, []);
 
   useEffect(() => {
     const fetchMonthInsights = async () => {
@@ -84,22 +125,23 @@ function DataInsights() {
     return { totalFuel, totalOp, totalWork, totalIdle, avgRate, activeDays: rows.length };
   }, [recordsByDate]);
 
+  const currentKey = `${year}-${month}`;
+  const currentIdx = availableMonths.findIndex((m) => m.key === currentKey);
+  const canPrev = currentIdx >= 0 && currentIdx < availableMonths.length - 1;
+  const canNext = currentIdx > 0;
+
   const prevMonth = () => {
-    if (month === 0) {
-      setYear((y) => y - 1);
-      setMonth(11);
-    } else {
-      setMonth((m) => m - 1);
-    }
+    if (!canPrev) return;
+    const target = availableMonths[currentIdx + 1];
+    setYear(target.year);
+    setMonth(target.month);
   };
 
   const nextMonth = () => {
-    if (month === 11) {
-      setYear((y) => y + 1);
-      setMonth(0);
-    } else {
-      setMonth((m) => m + 1);
-    }
+    if (!canNext) return;
+    const target = availableMonths[currentIdx - 1];
+    setYear(target.year);
+    setMonth(target.month);
   };
 
   const selectedRecord = selectedDate ? recordsByDate[selectedDate] : null;
@@ -140,17 +182,32 @@ function DataInsights() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={prevMonth}
-                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                disabled={!canPrev}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 aria-label="Previous month"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="text-sm font-bold text-slate-900 min-w-[120px] text-center">
-                {MONTH_NAMES[month]} {year}
-              </span>
+              <select
+                value={currentKey}
+                onChange={(e) => {
+                  const [y, m] = e.target.value.split('-').map(Number);
+                  setYear(y);
+                  setMonth(m);
+                }}
+                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-yellow-500 cursor-pointer"
+                aria-label="Select month"
+              >
+                {availableMonths.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
               <button
                 onClick={nextMonth}
-                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                disabled={!canNext}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 aria-label="Next month"
               >
                 <ChevronRight className="w-4 h-4" />
