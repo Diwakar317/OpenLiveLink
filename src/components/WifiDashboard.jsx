@@ -243,7 +243,7 @@ function WifiDashboard() {
                     style={{ width: chartData.length > 7 ? `${Math.max(100, (chartData.length / 7) * 100)}%` : '100%' }}
                   >
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                      <BarChart data={chartData} margin={{ top: 10, right: 10, left: isMobile ? 16 : 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                         <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} interval={0} angle={-45} textAnchor="end" height={60} />
                         <YAxis domain={[0, yMax]} hide={isMobile} width={36} axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
