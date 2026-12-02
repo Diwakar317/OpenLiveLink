@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, forwardRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet';
 import DatePicker from 'react-datepicker';
@@ -167,6 +167,12 @@ function MapController({ selectedLocation, markerRefs }) {
   return null;
 }
 
+const DatePickerButton = forwardRef(({ value, onClick, className }, ref) => (
+  <button type="button" ref={ref} onClick={onClick} className={`${className} text-left`}>
+    {value}
+  </button>
+));
+
 function FleetDashboard() {
   const [date, setDate] = useState(new Date());
   const [locations, setLocations] = useState([]);
@@ -249,7 +255,7 @@ function FleetDashboard() {
               dateFormat="yyyy-MM-dd"
               popperPlacement="bottom-start"
               wrapperClassName="w-full sm:w-48"
-              className="bg-white border border-slate-300 p-2 md:p-2.5 rounded-lg shadow-sm w-full text-slate-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 transition-all cursor-pointer text-sm md:text-base"
+              customInput={<DatePickerButton className="bg-white border border-slate-300 p-2 md:p-2.5 rounded-lg shadow-sm w-full text-slate-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 transition-all cursor-pointer text-sm md:text-base" />}
             />
           </div>
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, forwardRef } from 'react';
 import { supabase } from '../supabaseClient';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
@@ -45,6 +45,12 @@ function buildEngineSegments(timelineObj) {
   }
   return segments;
 }
+
+const DatePickerButton = forwardRef(({ value, onClick, className }, ref) => (
+  <button type="button" ref={ref} onClick={onClick} className={`${className} text-left cursor-pointer`}>
+    {value}
+  </button>
+));
 
 function MachineUtilization() {
   const [date, setDate] = useState(new Date());
@@ -153,7 +159,7 @@ function MachineUtilization() {
               onChange={(d) => d && setDate(d)}
               includeDates={availableDates.length > 0 ? availableDates : undefined}
               dateFormat="yyyy-MM-dd"
-              className="border border-slate-300 bg-white rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 shadow-sm w-36"
+              customInput={<DatePickerButton className="border border-slate-300 bg-white rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 shadow-sm w-36" />}
             />
           </div>
         </div>
