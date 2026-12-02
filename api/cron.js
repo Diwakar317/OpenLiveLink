@@ -99,25 +99,33 @@ export default async function handler(req, res) {
     });
 
     // 5. Sync Yesterday's Data Insights (Operating/Working/Idle Hrs & Fuel Used Ltrs)
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const insights = await fetchAndSaveInsightForDate({
-      supabase,
-      tokenId: JCB_TOKEN_ID,
-      serialNumber: SERIAL_NUMBER,
-      loginId: LOGIN_ID,
-      accountId: ACCOUNT_ID,
-      aesSecret: AES_SECRET,
-      dateString: yesterdayStr,
-    });
+    let insights = null;
+    let insightsError = null;
+    try {
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayStr = yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      insights = await fetchAndSaveInsightForDate({
+        supabase,
+        tokenId: JCB_TOKEN_ID,
+        serialNumber: SERIAL_NUMBER,
+        loginId: LOGIN_ID,
+        accountId: ACCOUNT_ID,
+        aesSecret: AES_SECRET,
+        dateString: yesterdayStr,
+      });
+    } catch (err) {
+      insightsError = err.message;
+      console.warn("Data Insights sync skipped:", err.message);
+    }
 
     return res.status(200).json({ 
       success: true, 
       date: dateString, 
       recordsSaved,
       utilization,
-      insights
+      insights,
+      ...(insightsError ? { insightsError } : {})
     });
   } catch (error) {
     console.error("Vercel Cron Error:", error.message);
