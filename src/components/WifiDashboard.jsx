@@ -14,9 +14,9 @@ function WifiDashboard() {
   const [totals, setTotals] = useState({ download: 0, upload: 0, usage: 0 });
   const [chartData, setChartData] = useState([]);
 
-    // Mathematically generate billing cycles to avoid Supabase row limits
+  // Generate candidate billing cycles and keep only those with available data
   useEffect(() => {
-    const generateBillingCycles = (numCycles = 6) => {
+    const generateBillingCycles = (numCycles = 12) => {
       const cycles = [];
       const istString = new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" });
       const istDate = new Date(istString);
@@ -56,9 +56,27 @@ function WifiDashboard() {
       return cycles;
     };
 
-    const cycles = generateBillingCycles(12); // Generate current + past 11 cycles (1 year of history)
-    setBillingCycles(cycles);
-    setSelectedCycle(cycles[0]);
+    const loadAvailableCycles = async () => {
+      setLoading(true);
+      const candidates = generateBillingCycles(12);
+      const checks = await Promise.all(
+        candidates.map(async (cycle) => {
+          const { data, error } = await supabase.rpc('get_wifi_usage_analytics', { cycle });
+          const hasData = !error && data && (
+            (Array.isArray(data.dailyUsage) && data.dailyUsage.length > 0) ||
+            (data.totalUsage || 0) > 0
+          );
+          return { cycle, hasData };
+        })
+      );
+
+      const available = checks.filter((c) => c.hasData).map((c) => c.cycle);
+      const finalCycles = available.length > 0 ? available : [candidates[0]];
+      setBillingCycles(finalCycles);
+      setSelectedCycle(finalCycles[0]);
+    };
+
+    loadAvailableCycles();
   }, []);
 
   // Fetch data for the selected cycle
