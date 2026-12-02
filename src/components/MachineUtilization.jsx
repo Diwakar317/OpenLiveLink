@@ -252,7 +252,7 @@ function MachineUtilization() {
               ) : (
                 <div className="space-y-1.5">
                 <div
-                  className="relative w-full h-10 md:h-12 bg-slate-50 border border-slate-200 rounded-md overflow-hidden cursor-crosshair touch-none"
+                  className="relative w-full h-24 sm:h-16 md:h-14 bg-slate-50 border border-slate-200 rounded-md overflow-hidden cursor-crosshair touch-none"
                   onMouseMove={(e) => inspectMinute(e.clientX, e.currentTarget.getBoundingClientRect())}
                   onTouchStart={(e) => {
                     if (e.touches[0]) inspectMinute(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
