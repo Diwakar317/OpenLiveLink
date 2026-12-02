@@ -179,7 +179,7 @@ function MachineUtilization() {
                     Engine On Time
                   </div>
                   <div className="text-xl font-bold text-slate-900 tabular-nums">
-                    {formatMinutes(record.engine_on_minutes || 0)}
+                    {segments.length > 0 ? formatMinutes(record.engine_on_minutes || 0) : '—'}
                   </div>
                 </div>
               </div>
@@ -245,7 +245,12 @@ function MachineUtilization() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              {segments.length === 0 ? (
+                <div className="py-6 text-center text-sm text-slate-500">
+                  No engine utilization data available from JCB API for this date.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
                 <div
                   className="relative w-full h-10 md:h-12 bg-slate-50 border border-slate-200 rounded-md overflow-hidden cursor-crosshair touch-none"
                   onMouseMove={(e) => inspectMinute(e.clientX, e.currentTarget.getBoundingClientRect())}
@@ -285,7 +290,8 @@ function MachineUtilization() {
                     <span key={h}>{String(h === 24 ? 23 : h).padStart(2, '0')}:00</span>
                   ))}
                 </div>
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Fuel Level % Chart */}
