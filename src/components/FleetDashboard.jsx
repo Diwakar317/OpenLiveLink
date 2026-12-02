@@ -174,6 +174,7 @@ function FleetDashboard() {
   const [selectedLocation, setSelectedLocation] = useState(null);
   const [availableDates, setAvailableDates] = useState([]);
   const markerRefs = useRef({});
+  const tableContainerRef = useRef(null);
 
   useEffect(() => {
     const fetchAvailableDates = async () => {
@@ -194,6 +195,13 @@ function FleetDashboard() {
     fetchDataForDate(date);
     setSelectedLocation(null); // Reset selection when date changes
   }, [date]);
+
+  // Auto-scroll the events table to the latest (last) entry whenever data loads
+  useEffect(() => {
+    if (!loading && locations.length > 0 && tableContainerRef.current) {
+      tableContainerRef.current.scrollTop = tableContainerRef.current.scrollHeight;
+    }
+  }, [locations, loading]);
 
   const fetchDataForDate = async (selectedDate) => {
     setLoading(true);
@@ -241,7 +249,7 @@ function FleetDashboard() {
             />
           </div>
 
-          <div className="flex-1 overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm relative">
+          <div ref={tableContainerRef} className="flex-1 overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm relative">
             {loading ? (
               <div className="absolute inset-0 flex items-center justify-center text-slate-500 font-medium text-sm md:text-base">Syncing Data...</div>
             ) : locations.length === 0 ? (
@@ -297,8 +305,8 @@ function FleetDashboard() {
         {/* Right Side: Interactive Map */}
         <div className="w-full h-1/2 md:h-auto md:w-1/2 bg-slate-200 relative z-0 order-first md:order-last">
           <MapContainer 
-            key={locations.length > 0 ? locations[0].id : 'empty'}  
-            center={locations.length > 0 ? [locations[0].latitude, locations[0].longitude] : [26.84, 81.02]} 
+            key={locations.length > 0 ? locations[locations.length - 1].id : 'empty'}  
+            center={locations.length > 0 ? [locations[locations.length - 1].latitude, locations[locations.length - 1].longitude] : [26.84, 81.02]} 
             zoom={14} 
             className="w-full h-full absolute inset-0"
           >
