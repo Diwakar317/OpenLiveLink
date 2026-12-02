@@ -70,33 +70,24 @@ function WifiDashboard() {
 
     const loadAvailableCycles = async () => {
       setLoading(true);
-      const candidates = generateBillingCycles(12);
-      const checks = await Promise.all(
-        candidates.map(async (cycle) => {
-          const { data, error } = await supabase.rpc('get_wifi_usage_analytics', { cycle });
-          const hasData = !error && data && (
-            (Array.isArray(data.dailyUsage) && data.dailyUsage.length > 0) ||
-            (data.totalUsage || 0) > 0
-          );
-          return { cycle, rawData: data, hasData };
-        })
-      );
+      const candidates = generateBillingCycles(24);
 
-      const cache = {};
-      const available = [];
-      for (const { cycle, data, hasData } of checks.map((c, idx) => ({
-        ...c,
-        data: c.rawData,
-      }))) {
-        if (hasData) {
-          cache[cycle] = data;
-          available.push(cycle);
-        }
+      // Fetch just the oldest record (1 row) to find the earliest billing cycle with data
+      const { data: oldestRows, error } = await supabase
+        .from('airtel_usage')
+        .select('billing_cycle')
+        .order('timestamp', { ascending: true })
+        .limit(1);
+
+      let available = [candidates[0]];
+      const oldestCycle = !error && oldestRows?.[0]?.billing_cycle;
+      if (oldestCycle) {
+        const idx = candidates.indexOf(oldestCycle);
+        available = idx >= 0 ? candidates.slice(0, idx + 1) : [candidates[0]];
       }
-      const finalCycles = available.length > 0 ? available : [candidates[0]];
-      setCycleCache(cache);
-      setBillingCycles(finalCycles);
-      setSelectedCycle(finalCycles[0]);
+
+      setBillingCycles(available);
+      setSelectedCycle(available[0]);
     };
 
     loadAvailableCycles();
@@ -117,6 +108,7 @@ function WifiDashboard() {
           return;
         }
         data = rpcData;
+        setCycleCache((prev) => ({ ...prev, [selectedCycle]: rpcData }));
       }
 
       setTotals({
