@@ -1,6 +1,7 @@
 import CryptoJS from 'crypto-js';
 import * as dotenv from 'dotenv';
 import { createClient } from '@supabase/supabase-js';
+import { fetchAndSaveUtilization } from '../lib/jcbUtilization.js';
 
 // Load environment variables from .env file
 dotenv.config();
@@ -10,6 +11,7 @@ const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_S
 const JCB_TOKEN_ID = process.env.JCB_TOKEN_ID;
 const SERIAL_NUMBER = process.env.JCB_SERIAL_NUMBER || "HAR3DXS5K03564175";
 const TENANCY_ID = process.env.JCB_TENANCY_ID || "2742799";
+const LOGIN_ID = process.env.JCB_LOGIN_ID || "shri833173";
 
 // The secret key we reverse-engineered!
 const AES_SECRET = process.env.JCB_AES_SECRET;
@@ -136,6 +138,20 @@ async function main() {
       }
     }
     
+    // Also sync today's Engine Utilization & Fuel Level chart data
+    try {
+      const utilSummary = await fetchAndSaveUtilization({
+        supabase,
+        tokenId: JCB_TOKEN_ID,
+        serialNumber: SERIAL_NUMBER,
+        loginId: LOGIN_ID,
+        aesSecret: AES_SECRET,
+      });
+      console.log(`Synced utilization for ${utilSummary.date}: ${utilSummary.engineOnMinutes}m engine on, ${utilSummary.fuelPoints} fuel points.`);
+    } catch (utilErr) {
+      console.error("Failed to sync utilization:", utilErr.message);
+    }
+
     console.log("All extractions complete!");
   } catch (error) {
     console.error("Extraction script crashed:", error.message);

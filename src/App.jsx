@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import FleetDashboard from './components/FleetDashboard';
+import MachineUtilization from './components/MachineUtilization';
 import WifiDashboard from './components/WifiDashboard';
 import PayLedgerDashboard from './components/PayLedgerDashboard';
 import Login from './components/Login';
@@ -26,8 +27,11 @@ function MainLayout() {
     { path: '/ledger', label: 'LEDGER' },
   ];
 
+  const isFleetSection = currentPath === '/' || currentPath === '/utilization';
+
   const statusLabel = {
     '/': 'Dashboard',
+    '/utilization': 'Machine Utilization',
     '/wifi': 'Network Active',
     '/ledger': 'Payment Ledger',
   };
@@ -53,19 +57,22 @@ function MainLayout() {
         </div>
         <div className="flex justify-between items-center w-full md:w-auto">
           <nav className="flex gap-2 md:gap-4 text-xs md:text-sm font-medium text-slate-500 overflow-x-auto pb-1 -mb-1">
-            {navItems.map((item) => (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={`px-3 md:px-4 py-1.5 rounded-full transition-all whitespace-nowrap ${
-                  currentPath === item.path
-                    ? 'bg-yellow-500 text-white shadow-md shadow-yellow-500/20'
-                    : 'hover:bg-slate-100 text-slate-600'
-                }`}
-              >
-                {item.label}
-              </Link>
-            ))}
+            {navItems.map((item) => {
+              const isActive = item.path === '/' ? isFleetSection : currentPath === item.path;
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  className={`px-3 md:px-4 py-1.5 rounded-full transition-all whitespace-nowrap ${
+                    isActive
+                      ? 'bg-yellow-500 text-white shadow-md shadow-yellow-500/20'
+                      : 'hover:bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
           <div className="hidden md:flex items-center gap-4 ml-6 border-l border-slate-200 pl-6">
             <div className="flex items-center gap-2">
@@ -84,10 +91,37 @@ function MainLayout() {
         </div>
       </header>
 
+      {/* Fleet Sub-Navigation (Map vs Machine Utilization) */}
+      {isFleetSection && (
+        <div className="bg-slate-100/80 border-b border-slate-200 px-4 md:px-6 py-2 flex items-center gap-2 shrink-0 overflow-x-auto">
+          <Link
+            to="/"
+            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+              currentPath === '/'
+                ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+          >
+            Event Map
+          </Link>
+          <Link
+            to="/utilization"
+            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+              currentPath === '/utilization'
+                ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+          >
+            Machine Utilization
+          </Link>
+        </div>
+      )}
+
       {/* Main Content Router */}
       <div className="flex-1 overflow-hidden relative flex">
         <Routes>
           <Route path="/" element={<FleetDashboard />} />
+          <Route path="/utilization" element={<MachineUtilization />} />
           <Route path="/wifi" element={<WifiDashboard />} />
           <Route path="/ledger" element={<PayLedgerDashboard />} />
         </Routes>

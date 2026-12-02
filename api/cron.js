@@ -1,11 +1,13 @@
 import CryptoJS from 'crypto-js';
 import { createClient } from '@supabase/supabase-js';
+import { fetchAndSaveUtilization } from '../lib/jcbUtilization.js';
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
 const JCB_TOKEN_ID = process.env.JCB_TOKEN_ID;
 const SERIAL_NUMBER = process.env.JCB_SERIAL_NUMBER || "HAR3DXS5K03564175";
 const TENANCY_ID = process.env.JCB_TENANCY_ID || "2742799";
+const LOGIN_ID = process.env.JCB_LOGIN_ID || "shri833173";
 const CRON_SECRET = process.env.CRON_SECRET;
 const AES_SECRET = process.env.JCB_AES_SECRET;
 
@@ -82,13 +84,23 @@ export default async function handler(req, res) {
     const dateString = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const data = await fetchLocationData(JCB_TOKEN_ID, dateString);
     
-    // 3. Save Data to Supabase
+    // 3. Save GPS Data to Supabase
     const recordsSaved = await saveToSupabase(data, dateString);
+
+    // 4. Sync Today's Engine Utilization & Fuel Level
+    const utilization = await fetchAndSaveUtilization({
+      supabase,
+      tokenId: JCB_TOKEN_ID,
+      serialNumber: SERIAL_NUMBER,
+      loginId: LOGIN_ID,
+      aesSecret: AES_SECRET,
+    });
 
     return res.status(200).json({ 
       success: true, 
       date: dateString, 
-      recordsSaved 
+      recordsSaved,
+      utilization
     });
   } catch (error) {
     console.error("Vercel Cron Error:", error.message);
