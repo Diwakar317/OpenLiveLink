@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { formatInTimeZone } from 'date-fns-tz';
 import {
@@ -14,6 +14,7 @@ function WifiDashboard() {
   // Aggregated state
   const [totals, setTotals] = useState({ download: 0, upload: 0, usage: 0 });
   const [chartData, setChartData] = useState([]);
+  const chartScrollRef = useRef(null);
 
   // Generate candidate billing cycles and keep only those with available data
   useEffect(() => {
@@ -129,6 +130,13 @@ function WifiDashboard() {
     fetchData();
   }, [selectedCycle]);
 
+  // On mobile, scroll chart to the far right so the latest ~7 days are visible by default
+  useEffect(() => {
+    if (!loading && chartData.length > 0 && chartScrollRef.current) {
+      chartScrollRef.current.scrollLeft = chartScrollRef.current.scrollWidth;
+    }
+  }, [chartData, loading]);
+
   const formatGB = (bytes) => (bytes / (1024 ** 3)).toFixed(2);
   const formatTB = (bytes) => (bytes / (1024 ** 4)).toFixed(2);
   
@@ -191,22 +199,30 @@ function WifiDashboard() {
 
             {/* Chart Area */}
             <div className="bg-white p-4 md:p-6 rounded-xl border border-slate-200 shadow-sm h-[400px] flex flex-col">
-              <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest mb-6 text-center shrink-0">Daily Usage (GB)</h3>
-              <div className="flex-1 min-h-0 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                  <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} interval={0} angle={-45} textAnchor="end" height={60} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                  <Tooltip 
-                    cursor={{fill: '#f1f5f9'}}
-                    contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                  />
-                  <Legend iconType="circle" wrapperStyle={{ paddingTop: '20px' }}/>
-                  <Bar dataKey="Download" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={40} />
-                  <Bar dataKey="Upload" fill="#22c55e" radius={[4, 4, 0, 0]} maxBarSize={40} />
-                </BarChart>
-              </ResponsiveContainer>
+              <div className="flex items-center justify-between mb-4 md:mb-6 shrink-0">
+                <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest text-center md:w-full">Daily Usage (GB)</h3>
+                <span className="text-[11px] text-slate-400 font-medium md:hidden">Swipe &larr; &rarr;</span>
+              </div>
+              <div ref={chartScrollRef} className="flex-1 min-h-0 w-full overflow-x-auto md:overflow-x-hidden">
+                <div
+                  className="h-full md:!w-full"
+                  style={{ width: chartData.length > 7 ? `${Math.max(100, (chartData.length / 7) * 100)}%` : '100%' }}
+                >
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                      <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} interval={0} angle={-45} textAnchor="end" height={60} />
+                      <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                      <Tooltip 
+                        cursor={{fill: '#f1f5f9'}}
+                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                      />
+                      <Legend iconType="circle" wrapperStyle={{ paddingTop: '20px' }}/>
+                      <Bar dataKey="Download" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                      <Bar dataKey="Upload" fill="#22c55e" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
             </div>
                       
