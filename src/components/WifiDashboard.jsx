@@ -222,15 +222,17 @@ function WifiDashboard() {
 
               <div className="flex-1 min-h-0 w-full flex">
                 {/* Pinned Y-Axis for mobile horizontal scroll */}
-                <div className="w-[38px] h-full shrink-0 md:hidden">
+                <div className="w-[42px] h-full shrink-0 md:hidden">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} margin={{ top: 10, right: 0, left: -18, bottom: 60 }}>
+                    <BarChart data={chartData} margin={{ top: 10, right: 0, left: 0, bottom: 60 }}>
                       <YAxis
                         domain={[0, yMax]}
+                        width={40}
                         axisLine={false}
                         tickLine={false}
                         tick={{ fill: '#64748b', fontSize: 11 }}
                       />
+                      <Bar dataKey="Download" fill="transparent" isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
