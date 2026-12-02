@@ -1,6 +1,7 @@
 import CryptoJS from 'crypto-js';
 import { createClient } from '@supabase/supabase-js';
 import { fetchAndSaveUtilization } from '../lib/jcbUtilization.js';
+import { fetchAndSaveInsightForDate } from '../lib/jcbInsights.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
@@ -8,6 +9,7 @@ const JCB_TOKEN_ID = process.env.JCB_TOKEN_ID;
 const SERIAL_NUMBER = process.env.JCB_SERIAL_NUMBER || "HAR3DXS5K03564175";
 const TENANCY_ID = process.env.JCB_TENANCY_ID || "2742799";
 const LOGIN_ID = process.env.JCB_LOGIN_ID || "shri833173";
+const ACCOUNT_ID = process.env.JCB_ACCOUNT_ID || "102142089";
 const CRON_SECRET = process.env.CRON_SECRET;
 const AES_SECRET = process.env.JCB_AES_SECRET;
 
@@ -96,11 +98,26 @@ export default async function handler(req, res) {
       aesSecret: AES_SECRET,
     });
 
+    // 5. Sync Yesterday's Data Insights (Operating/Working/Idle Hrs & Fuel Used Ltrs)
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const insights = await fetchAndSaveInsightForDate({
+      supabase,
+      tokenId: JCB_TOKEN_ID,
+      serialNumber: SERIAL_NUMBER,
+      loginId: LOGIN_ID,
+      accountId: ACCOUNT_ID,
+      aesSecret: AES_SECRET,
+      dateString: yesterdayStr,
+    });
+
     return res.status(200).json({ 
       success: true, 
       date: dateString, 
       recordsSaved,
-      utilization
+      utilization,
+      insights
     });
   } catch (error) {
     console.error("Vercel Cron Error:", error.message);

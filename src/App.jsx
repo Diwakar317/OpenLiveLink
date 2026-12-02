@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import FleetDashboard from './components/FleetDashboard';
 import MachineUtilization from './components/MachineUtilization';
+import DataInsights from './components/DataInsights';
 import WifiDashboard from './components/WifiDashboard';
 import PayLedgerDashboard from './components/PayLedgerDashboard';
 import Login from './components/Login';
@@ -27,11 +28,12 @@ function MainLayout() {
     { path: '/ledger', label: 'LEDGER' },
   ];
 
-  const isFleetSection = currentPath === '/' || currentPath === '/utilization';
+  const isFleetSection = currentPath === '/' || currentPath === '/utilization' || currentPath === '/insights';
 
   const statusLabel = {
     '/': 'Dashboard',
     '/utilization': 'Machine Utilization',
+    '/insights': 'Data Insights',
     '/wifi': 'Network Active',
     '/ledger': 'Payment Ledger',
   };
@@ -91,12 +93,12 @@ function MainLayout() {
         </div>
       </header>
 
-      {/* Fleet Sub-Navigation (Event Map vs Machine Utilization) */}
+      {/* Fleet Sub-Navigation (Event Map vs Machine Utilization vs Data Insights) */}
       {isFleetSection && (
-        <div className="bg-slate-100/90 border-b border-slate-200 px-3 md:px-6 py-2 grid grid-cols-2 md:flex md:items-center gap-2 shrink-0">
+        <div className="bg-slate-100/90 border-b border-slate-200 px-3 md:px-6 py-2 grid grid-cols-3 md:flex md:items-center gap-1.5 md:gap-2 shrink-0">
           <Link
             to="/"
-            className={`px-3 py-2 md:py-1.5 rounded-lg text-sm md:text-xs font-semibold text-center transition-all whitespace-nowrap ${
+            className={`px-2 md:px-3 py-2 md:py-1.5 rounded-lg text-xs sm:text-sm md:text-xs font-semibold text-center transition-all truncate ${
               currentPath === '/'
                 ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -106,13 +108,23 @@ function MainLayout() {
           </Link>
           <Link
             to="/utilization"
-            className={`px-3 py-2 md:py-1.5 rounded-lg text-sm md:text-xs font-semibold text-center transition-all whitespace-nowrap ${
+            className={`px-2 md:px-3 py-2 md:py-1.5 rounded-lg text-xs sm:text-sm md:text-xs font-semibold text-center transition-all truncate ${
               currentPath === '/utilization'
                 ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
-            Machine Utilization
+            Utilization
+          </Link>
+          <Link
+            to="/insights"
+            className={`px-2 md:px-3 py-2 md:py-1.5 rounded-lg text-xs sm:text-sm md:text-xs font-semibold text-center transition-all truncate ${
+              currentPath === '/insights'
+                ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+          >
+            Data Insights
           </Link>
         </div>
       )}
@@ -122,6 +134,7 @@ function MainLayout() {
         <Routes>
           <Route path="/" element={<FleetDashboard />} />
           <Route path="/utilization" element={<MachineUtilization />} />
+          <Route path="/insights" element={<DataInsights />} />
           <Route path="/wifi" element={<WifiDashboard />} />
           <Route path="/ledger" element={<PayLedgerDashboard />} />
         </Routes>

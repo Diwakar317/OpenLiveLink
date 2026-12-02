@@ -2,6 +2,7 @@ import CryptoJS from 'crypto-js';
 import * as dotenv from 'dotenv';
 import { createClient } from '@supabase/supabase-js';
 import { fetchAndSaveUtilization } from '../lib/jcbUtilization.js';
+import { fetchAndSaveInsightForDate } from '../lib/jcbInsights.js';
 
 // Load environment variables from .env file
 dotenv.config();
@@ -12,6 +13,7 @@ const JCB_TOKEN_ID = process.env.JCB_TOKEN_ID;
 const SERIAL_NUMBER = process.env.JCB_SERIAL_NUMBER || "HAR3DXS5K03564175";
 const TENANCY_ID = process.env.JCB_TENANCY_ID || "2742799";
 const LOGIN_ID = process.env.JCB_LOGIN_ID || "shri833173";
+const ACCOUNT_ID = process.env.JCB_ACCOUNT_ID || "102142089";
 
 // The secret key we reverse-engineered!
 const AES_SECRET = process.env.JCB_AES_SECRET;
@@ -150,6 +152,27 @@ async function main() {
       console.log(`Synced utilization for ${utilSummary.date}: ${utilSummary.engineOnMinutes}m engine on, ${utilSummary.fuelPoints} fuel points.`);
     } catch (utilErr) {
       console.error("Failed to sync utilization:", utilErr.message);
+    }
+
+    // Also sync yesterday's Data Insights (Operating/Working/Idle Hrs & Fuel Used Ltrs)
+    try {
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yStr = yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const insight = await fetchAndSaveInsightForDate({
+        supabase,
+        tokenId: JCB_TOKEN_ID,
+        serialNumber: SERIAL_NUMBER,
+        loginId: LOGIN_ID,
+        accountId: ACCOUNT_ID,
+        aesSecret: AES_SECRET,
+        dateString: yStr,
+      });
+      if (insight) {
+        console.log(`Synced insights for ${insight.date}: ${insight.operatingHours.toFixed(2)}h op, ${insight.fuelUsedLiters}L fuel.`);
+      }
+    } catch (insightErr) {
+      console.error("Failed to sync insights:", insightErr.message);
     }
 
     console.log("All extractions complete!");
