@@ -98,22 +98,34 @@ export default async function handler(req, res) {
       aesSecret: AES_SECRET,
     });
 
-    // 5. Sync Yesterday's Data Insights (Operating/Working/Idle Hrs & Fuel Used Ltrs)
+    // 5. Sync Yesterday's Data Insights (skip if already saved to avoid redundant API calls)
     let insights = null;
     let insightsError = null;
     try {
       const yesterday = new Date();
       yesterday.setDate(yesterday.getDate() - 1);
       const yesterdayStr = yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-      insights = await fetchAndSaveInsightForDate({
-        supabase,
-        tokenId: JCB_TOKEN_ID,
-        serialNumber: SERIAL_NUMBER,
-        loginId: LOGIN_ID,
-        accountId: ACCOUNT_ID,
-        aesSecret: AES_SECRET,
-        dateString: yesterdayStr,
-      });
+
+      const { data: existingInsight } = await supabase
+        .from('machine_daily_insights')
+        .select('date')
+        .eq('machine_id', SERIAL_NUMBER)
+        .eq('date', yesterdayStr)
+        .maybeSingle();
+
+      if (existingInsight) {
+        insights = { date: yesterdayStr, skipped: 'already synced' };
+      } else {
+        insights = await fetchAndSaveInsightForDate({
+          supabase,
+          tokenId: JCB_TOKEN_ID,
+          serialNumber: SERIAL_NUMBER,
+          loginId: LOGIN_ID,
+          accountId: ACCOUNT_ID,
+          aesSecret: AES_SECRET,
+          dateString: yesterdayStr,
+        });
+      }
     } catch (err) {
       insightsError = err.message;
       console.warn("Data Insights sync skipped:", err.message);

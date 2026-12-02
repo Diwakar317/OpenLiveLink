@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '../supabaseClient';
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet';
 import DatePicker from 'react-datepicker';
@@ -175,6 +175,10 @@ function FleetDashboard() {
   const [availableDates, setAvailableDates] = useState([]);
   const markerRefs = useRef({});
   const tableContainerRef = useRef(null);
+  const positions = useMemo(
+    () => locations.map(loc => [loc.latitude, loc.longitude]),
+    [locations]
+  );
 
   useEffect(() => {
     const fetchAvailableDates = async () => {
@@ -318,12 +322,12 @@ function FleetDashboard() {
             {locations.length > 0 && (
               <>
                 <Polyline 
-                  positions={locations.map(loc => [loc.latitude, loc.longitude])} 
+                  positions={positions} 
                   color="#334155"
                   weight={2}
                   opacity={0.45}
                 />
-                <ArrowDecorator positions={locations.map(loc => [loc.latitude, loc.longitude])} />
+                <ArrowDecorator positions={positions} />
                 {locations.map((loc, index) => {
                   const statusName = getDisplayStatus(loc);
                   const isStart = index === 0;

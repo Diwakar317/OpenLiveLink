@@ -8,6 +8,7 @@ import {
 function WifiDashboard() {
   const [billingCycles, setBillingCycles] = useState([]);
   const [selectedCycle, setSelectedCycle] = useState('');
+  const [cycleCache, setCycleCache] = useState({});
   const [loading, setLoading] = useState(true);
   
   // Aggregated state
@@ -66,12 +67,23 @@ function WifiDashboard() {
             (Array.isArray(data.dailyUsage) && data.dailyUsage.length > 0) ||
             (data.totalUsage || 0) > 0
           );
-          return { cycle, hasData };
+          return { cycle, rawData: data, hasData };
         })
       );
 
-      const available = checks.filter((c) => c.hasData).map((c) => c.cycle);
+      const cache = {};
+      const available = [];
+      for (const { cycle, data, hasData } of checks.map((c, idx) => ({
+        ...c,
+        data: c.rawData,
+      }))) {
+        if (hasData) {
+          cache[cycle] = data;
+          available.push(cycle);
+        }
+      }
       const finalCycles = available.length > 0 ? available : [candidates[0]];
+      setCycleCache(cache);
       setBillingCycles(finalCycles);
       setSelectedCycle(finalCycles[0]);
     };
@@ -84,13 +96,16 @@ function WifiDashboard() {
     if (!selectedCycle) return;
 
     async function fetchData() {
-      setLoading(true);
-      const { data, error } = await supabase.rpc('get_wifi_usage_analytics', { cycle: selectedCycle });
-
-      if (error || !data) {
-        console.error("Error fetching data for cycle:", error);
-        setLoading(false);
-        return;
+      let data = cycleCache[selectedCycle];
+      if (!data) {
+        setLoading(true);
+        const { data: rpcData, error } = await supabase.rpc('get_wifi_usage_analytics', { cycle: selectedCycle });
+        if (error || !rpcData) {
+          console.error("Error fetching data for cycle:", error);
+          setLoading(false);
+          return;
+        }
+        data = rpcData;
       }
 
       setTotals({

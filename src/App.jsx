@@ -1,13 +1,14 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
-import FleetDashboard from './components/FleetDashboard';
-import MachineUtilization from './components/MachineUtilization';
-import DataInsights from './components/DataInsights';
-import WifiDashboard from './components/WifiDashboard';
-import PayLedgerDashboard from './components/PayLedgerDashboard';
 import Login from './components/Login';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import './index.css';
+
+const FleetDashboard = lazy(() => import('./components/FleetDashboard'));
+const MachineUtilization = lazy(() => import('./components/MachineUtilization'));
+const DataInsights = lazy(() => import('./components/DataInsights'));
+const WifiDashboard = lazy(() => import('./components/WifiDashboard'));
+const PayLedgerDashboard = lazy(() => import('./components/PayLedgerDashboard'));
 
 function ProtectedRoute({ children }) {
   const { session } = useAuth();
@@ -131,13 +132,21 @@ function MainLayout() {
 
       {/* Main Content Router */}
       <div className="flex-1 overflow-hidden relative flex">
-        <Routes>
-          <Route path="/" element={<FleetDashboard />} />
-          <Route path="/utilization" element={<MachineUtilization />} />
-          <Route path="/insights" element={<DataInsights />} />
-          <Route path="/wifi" element={<WifiDashboard />} />
-          <Route path="/ledger" element={<PayLedgerDashboard />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center text-sm font-medium text-slate-500">
+              Loading view...
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/" element={<FleetDashboard />} />
+            <Route path="/utilization" element={<MachineUtilization />} />
+            <Route path="/insights" element={<DataInsights />} />
+            <Route path="/wifi" element={<WifiDashboard />} />
+            <Route path="/ledger" element={<PayLedgerDashboard />} />
+          </Routes>
+        </Suspense>
       </div>
 
     </div>
