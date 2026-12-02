@@ -213,28 +213,30 @@ function WifiDashboard() {
               </div>
 
               <div className="flex-1 min-h-0 w-full flex">
-                {/* Pinned Y-Axis for mobile horizontal scroll */}
-                <div className="w-[42px] h-full shrink-0 md:hidden">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} margin={{ top: 10, right: 0, left: 0, bottom: 60 }}>
-                      <YAxis
-                        domain={[0, yMax]}
-                        width={40}
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: '#64748b', fontSize: 11 }}
-                      />
-                      <Bar dataKey="Download" fill="transparent" isAnimationActive={false} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                {/* Pinned Y-Axis for mobile horizontal scroll (only mounted on mobile to avoid 0x0 ResponsiveContainer warning) */}
+                {isMobile && (
+                  <div className="w-[42px] h-full shrink-0">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={200}>
+                      <BarChart data={chartData} margin={{ top: 10, right: 0, left: 0, bottom: 60 }}>
+                        <YAxis
+                          domain={[0, yMax]}
+                          width={40}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: '#64748b', fontSize: 11 }}
+                        />
+                        <Bar dataKey="Download" fill="transparent" isAnimationActive={false} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
 
                 <div ref={chartScrollRef} className="flex-1 min-w-0 h-full overflow-x-auto md:overflow-x-hidden">
                   <div
                     className="h-full md:!w-full"
                     style={{ width: chartData.length > 7 ? `${Math.max(100, (chartData.length / 7) * 100)}%` : '100%' }}
                   >
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={200}>
                       <BarChart data={chartData} margin={{ top: 10, right: 10, left: isMobile ? 16 : 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                         <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} interval={0} angle={-45} textAnchor="end" height={60} />
