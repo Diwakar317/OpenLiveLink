@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Component, Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import Login from './components/Login';
 import { AuthProvider } from './context/AuthContext';
@@ -17,6 +17,44 @@ function ProtectedRoute({ children }) {
     return <Navigate to="/login" replace />;
   }
   return children;
+}
+
+class ViewErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('View render error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex-1 flex items-center justify-center p-6 bg-slate-50">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-8 max-w-md w-full text-center space-y-4">
+            <h1 className="text-xl font-bold text-slate-900">Unable to display view</h1>
+            <p className="text-sm text-slate-600">
+              A temporary rendering error occurred. Reload this view to continue.
+            </p>
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false })}
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-900 font-bold text-sm shadow-sm border border-yellow-500/40 transition-colors cursor-pointer"
+            >
+              Reload View
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function NotFoundView() {
@@ -206,23 +244,25 @@ function MainLayout() {
 
       {/* Main Content Router */}
       <main className="flex-1 overflow-hidden relative flex">
-        <Suspense
-          fallback={
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm font-medium text-slate-600">
-              <div className="w-6 h-6 rounded-full border-2 border-slate-300 border-t-yellow-500 animate-spin" />
-              <span>Loading view...</span>
-            </div>
-          }
-        >
-          <Routes>
-            <Route path="/" element={<FleetDashboard />} />
-            <Route path="/utilization" element={<MachineUtilization />} />
-            <Route path="/insights" element={<DataInsights />} />
-            <Route path="/wifi" element={<WifiDashboard />} />
-            <Route path="/ledger" element={<PayLedgerDashboard />} />
-            <Route path="*" element={<NotFoundView />} />
-          </Routes>
-        </Suspense>
+        <ViewErrorBoundary key={currentPath}>
+          <Suspense
+            fallback={
+              <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm font-medium text-slate-600">
+                <div className="w-6 h-6 rounded-full border-2 border-slate-300 border-t-yellow-500 animate-spin" />
+                <span>Loading view...</span>
+              </div>
+            }
+          >
+            <Routes>
+              <Route path="/" element={<FleetDashboard />} />
+              <Route path="/utilization" element={<MachineUtilization />} />
+              <Route path="/insights" element={<DataInsights />} />
+              <Route path="/wifi" element={<WifiDashboard />} />
+              <Route path="/ledger" element={<PayLedgerDashboard />} />
+              <Route path="*" element={<NotFoundView />} />
+            </Routes>
+          </Suspense>
+        </ViewErrorBoundary>
       </main>
     </div>
   );

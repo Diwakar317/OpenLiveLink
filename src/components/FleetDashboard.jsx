@@ -125,13 +125,23 @@ function ArrowDecorator({ positions }) {
           symbol: L.Symbol.arrowHead({
             pixelSize: 8,
             polygon: false,
-            pathOptions: { stroke: true, weight: 2, color: '#2563eb', opacity: 0.75 }
-          })
-        }
-      ]
+            pathOptions: { stroke: true, weight: 2, color: '#2563eb', opacity: 0.75 },
+          }),
+        },
+      ],
     }).addTo(map);
 
+    const handleRedraw = () => {
+      if (decorator && decorator._map) {
+        decorator.redraw();
+      }
+    };
+    map.on('resize', handleRedraw);
+    map.on('zoomend', handleRedraw);
+
     return () => {
+      map.off('resize', handleRedraw);
+      map.off('zoomend', handleRedraw);
       map.removeLayer(decorator);
     };
   }, [map, positions]);
@@ -139,8 +149,32 @@ function ArrowDecorator({ positions }) {
   return null;
 }
 
-function MapController({ locations, selectedLocation, markerRefs }) {
+function MapController({ locations, selectedLocation, markerRefs, mobilePane }) {
   const map = useMap();
+
+  // Invalidate Leaflet container dimensions whenever layout/mobilePane changes or container resizes
+  useEffect(() => {
+    if (!map) return undefined;
+    const container = map.getContainer();
+    const syncSize = () => {
+      map.invalidateSize({ animate: false });
+    };
+
+    const rafId = requestAnimationFrame(syncSize);
+    const timer = setTimeout(syncSize, 150);
+
+    let observer;
+    if (typeof ResizeObserver !== 'undefined' && container) {
+      observer = new ResizeObserver(syncSize);
+      observer.observe(container);
+    }
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [map, mobilePane]);
 
   // Center on the latest activity point whenever the loaded timeline changes
   useEffect(() => {
@@ -152,9 +186,14 @@ function MapController({ locations, selectedLocation, markerRefs }) {
   useEffect(() => {
     if (!selectedLocation || !map) return undefined;
 
+    let cancelled = false;
+    let opened = false;
+
     const openSelectedPopup = () => {
+      if (cancelled || opened) return;
       const marker = markerRefs.current[selectedLocation.id];
-      if (marker) {
+      if (marker && marker._map) {
+        opened = true;
         marker.openPopup();
       }
     };
@@ -162,12 +201,13 @@ function MapController({ locations, selectedLocation, markerRefs }) {
     map.once('moveend', openSelectedPopup);
     map.setView([selectedLocation.latitude, selectedLocation.longitude], 16, {
       animate: true,
-      duration: 0.3,
+      duration: 0.25,
     });
 
-    const fallbackTimer = setTimeout(openSelectedPopup, 380);
+    const fallbackTimer = setTimeout(openSelectedPopup, 320);
 
     return () => {
+      cancelled = true;
       map.off('moveend', openSelectedPopup);
       clearTimeout(fallbackTimer);
     };
@@ -255,14 +295,14 @@ function FleetDashboard() {
 
   const mapHeightClass =
     mobilePane === 'map'
-      ? 'h-full md:h-auto'
+      ? 'flex-1 min-h-0 md:flex-none md:h-auto'
       : mobilePane === 'timeline'
       ? 'hidden md:block md:h-auto'
       : 'h-[45%] md:h-auto';
 
   const timelineHeightClass =
     mobilePane === 'timeline'
-      ? 'h-full md:h-auto'
+      ? 'flex-1 min-h-0 md:flex-none md:h-auto'
       : mobilePane === 'map'
       ? 'hidden md:flex md:h-auto'
       : 'h-[55%] md:h-auto';
@@ -448,6 +488,7 @@ function FleetDashboard() {
             locations={locations}
             selectedLocation={selectedLocation}
             markerRefs={markerRefs}
+            mobilePane={mobilePane}
           />
           {locations.length > 0 && (
             <>
@@ -485,13 +526,18 @@ function FleetDashboard() {
                     zIndexOffset={zIndexOffset}
                     title={`Step ${index + 1}: ${statusName} (${timeText})`}
                     alt={`Step ${index + 1}: ${statusName} (${timeText})`}
+                    eventHandlers={{
+                      click: () => setSelectedLocation(loc),
+                    }}
                     ref={(ref) => {
                       if (ref) {
                         markerRefs.current[loc.id] = ref;
+                      } else {
+                        delete markerRefs.current[loc.id];
                       }
                     }}
                   >
-                    <Popup autoPan autoPanPadding={[24, 24]} className="custom-popup">
+                    <Popup autoPan={false} className="custom-popup">
                       <div className="font-sans bg-white p-2 text-slate-800 rounded-md shadow-sm">
                         <b className="text-yellow-700 text-base">Step {index + 1}</b>
                         <br />
