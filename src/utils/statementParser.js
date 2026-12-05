@@ -1,6 +1,29 @@
 import CryptoJS from 'crypto-js';
 
 const GENERIC_REMARKS = ['upi pay', 'upi', 'sent using payt', 'payment', 'sent using paytm'];
+const PURPOSE_REMARKS = [
+  'salary', 'maintenance', 'family', 'roomrent', 'invoice', 'market', 'carloan', 'tax', 'loan'
+];
+
+function isNonPersonUpiComment(text) {
+  const lower = (text || '').trim().toLowerCase();
+  if (!lower || lower === 'unknown') return true;
+  return (
+    GENERIC_REMARKS.includes(lower) ||
+    PURPOSE_REMARKS.includes(lower) ||
+    /^cpin\d+$/i.test(lower)
+  );
+}
+
+function extractUpiComment(remarks) {
+  if (!remarks || !remarks.toUpperCase().startsWith('UPI/')) return '';
+  const parts = remarks.split('/');
+  const p1 = (parts[1] || '').trim();
+  if (p1.startsWith('RVSL') || /^\d{10,}$/.test(p1)) {
+    return (parts[2] || '').trim();
+  }
+  return p1;
+}
 
 export function parseStatement(data) {
   const transactions = [];
@@ -170,28 +193,35 @@ export function parseStatement(data) {
     // ── ICICI: UPI ───────────────────────────────────────────────────────────
     } else if (descUpper.startsWith('UPI/')) {
       const part1 = (descParts[1] || '').trim();
+      const isReversal = part1.startsWith('RVSL');
+      const isNumericRef = /^\d{10,}$/.test(part1);
 
-      // Handle UPI Reversals
-      if (part1.startsWith('RVSL')) {
+      let rawComment = 'Unknown';
+      if (isReversal) {
         method = 'UPI REVERSAL';
-        recipientName = (descParts[2] || 'Unknown').trim();
-        identifier    = (descParts[3] || '').trim();
-      }
-      // Some ICICI formats place a 12-digit numeric reference immediately after UPI/
-      else if (/^\d{10,}$/.test(part1)) {
+        rawComment = (descParts[2] || 'Unknown').trim();
+        identifier = (descParts[3] || '').trim();
+      } else if (isNumericRef) {
         method = 'UPI';
-        recipientName = (descParts[2] || 'Unknown').trim();
-        identifier    = (descParts[3] || '').trim(); // VPA
-        if (!txnId) txnId = part1; 
+        rawComment = (descParts[2] || 'Unknown').trim();
+        identifier = (descParts[3] || '').trim(); // VPA
+        if (!txnId) txnId = part1;
       } else {
         method = 'UPI';
-        recipientName = part1 || 'Unknown';
-        identifier    = (descParts[2] || '').trim(); // VPA
+        rawComment = part1 || 'Unknown';
+        identifier = (descParts[2] || '').trim(); // VPA
       }
 
-      // If display name is generic, fall back to VPA username
-      if (GENERIC_REMARKS.includes(recipientName.toLowerCase()) && identifier.includes('@')) {
+      const isIncomingCredit = !isDebit && !isReversal;
+      const isGeneric = GENERIC_REMARKS.includes(rawComment.toLowerCase());
+      const isOwnBiz = /^shri\s*vind/i.test(rawComment);
+
+      if (isIncomingCredit && isNumericRef && (isGeneric || isOwnBiz) && identifier.includes('@')) {
         recipientName = identifier.split('@')[0];
+      } else if (!isIncomingCredit && isGeneric && identifier.includes('@')) {
+        recipientName = identifier.split('@')[0];
+      } else {
+        recipientName = rawComment;
       }
 
     // ── ICICI: MMT/IMPS (outgoing IMPS) ──────────────────────────────────────
@@ -253,23 +283,24 @@ export function parseStatement(data) {
       method = 'NACH';
       recipientName = 'LOAN AUTO DEBIT';
 
-    // ── ICICI: BIL/INFT (bill payment / NACH) ────────────────────────────────
+    // ── ICICI: BIL/INFT (bill payment / incoming rent) ───────────────────────
     } else if (descUpper.startsWith('BIL/INFT/')) {
       method = 'INFT';
-      recipientName = (descParts[3] || descParts[2] || 'Unknown').trim();
-      identifier    = descParts[2] || '';
+      const nonEmpty = descParts.slice(2).map(p => p.trim()).filter(Boolean);
+      recipientName = nonEmpty[nonEmpty.length - 1] || 'Unknown';
+      identifier    = ''; // ref ID is per-transaction, group by party name
 
     // ── ICICI: BIL/ONL (online bill / utility payment) ───────────────────────
     } else if (descUpper.startsWith('BIL/ONL/') || descUpper.startsWith('BIL/')) {
       method = 'BILL';
-      recipientName = (descParts[3] || descParts[2] || 'BILL PAYMENT').trim();
-      identifier    = descParts[2] || '';
+      recipientName = (descParts[4] || descParts[3] || descParts[2] || 'BILL PAYMENT').trim();
+      identifier    = ''; // ref ID is per-transaction, group by biller/comment
 
     // ── ICICI: GIB (GST / government tax payment) ────────────────────────────
     } else if (descUpper.startsWith('GIB/')) {
       method = 'TAX';
       recipientName = 'GST PAYMENT';
-      identifier    = descParts[1] || '';
+      identifier    = ''; // challan ID is per-transaction, group all GIB under GST PAYMENT
 
     // ── ICICI: VIN / VPS / IPS (merchant POS / vendor payments) ──────────────
     } else if (
@@ -302,6 +333,7 @@ export function parseStatement(data) {
        txnId = 'AUTO_' + sourceHash.substring(0, 16);
     }
 
+    const isUpiMethod = method === 'UPI' || method === 'UPI REVERSAL';
     transactions.push({
       transaction_id: txnId,
       profile_id: profileId,
@@ -309,8 +341,8 @@ export function parseStatement(data) {
       time: time,
       amount: isDebit ? -amount : amount,
       recipient_name: recipientName,
-      upi_id: method === 'UPI' ? identifier.trim() : null,
-      account_number: (method !== 'UPI' && method !== 'CASH') ? identifier.trim() : null,
+      upi_id: isUpiMethod ? identifier.trim() : null,
+      account_number: (!isUpiMethod && method !== 'CASH') ? identifier.trim() : null,
       remarks: desc,
       source_hash: sourceHash
     });
@@ -325,18 +357,30 @@ export function groupTransactions(payments, aliases = {}) {
   payments.forEach(txn => {
     if (txn.transaction_id === 'SYS_ALIASES') return;
 
-    // LAYER 1: IDENTIFIER-BASED GROUPING
+    // LAYER 1: DIRECTION-AWARE GROUPING
     let originalKey;
     const upiId = txn.upi_id ? txn.upi_id.toLowerCase().trim() : null;
     const accNo = txn.account_number ? txn.account_number.toLowerCase().trim() : null;
-    
+    const isDebit = Number(txn.amount) < 0;
+    const isUpiReversal = (txn.remarks || '').toUpperCase().startsWith('UPI/RVSL');
+    const cleanName = (txn.recipient_name || 'Unknown').trim();
+    const nameKey = cleanName.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
     if (upiId) {
-      originalKey = `UPI:${upiId}`;
+      // Outgoing UPI (DR) and UPI reversals: group by user's comment unless generic/purpose tag
+      const rawComment = extractUpiComment(txn.remarks);
+      const commentToCheck = rawComment || cleanName;
+      if ((isDebit || isUpiReversal) && !isNonPersonUpiComment(commentToCheck) && nameKey && nameKey !== 'UNKNOWN') {
+        originalKey = nameKey;
+      } else {
+        // Incoming UPI (CR) or generic/purpose DR: group by VPA
+        originalKey = `UPI:${upiId}`;
+      }
     } else if (accNo && accNo !== '') {
       originalKey = `ACC:${accNo}`;
     } else {
       // LAYER 2: FUZZY NAME MATCHING
-      originalKey = (txn.recipient_name || 'Unknown').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      originalKey = nameKey || 'UNKNOWN';
     }
     
     // LAYER 3: SMART ALIASING (MERGING)
@@ -384,7 +428,7 @@ export function groupTransactions(payments, aliases = {}) {
        
        group.transactions.forEach(t => {
           const n = t.recipient_name;
-          if (!GENERIC_REMARKS.includes(n.toLowerCase())) {
+          if (!isNonPersonUpiComment(n)) {
              nameCounts[n] = (nameCounts[n] || 0) + 1;
              if (nameCounts[n] > maxCount) {
                 maxCount = nameCounts[n];
@@ -403,6 +447,7 @@ export function groupTransactions(payments, aliases = {}) {
 
     group.identifiers = Array.from(group.identifiers);
     group.originalKeys = Array.from(group.originalKeys);
+    delete group.names;
     return group;
   });
   
