@@ -39,7 +39,7 @@ export default async function handler(req, res) {
         const aliasRow = allPayments.find(p => p.transaction_id === 'SYS_ALIASES');
         let aliases = {};
         if (aliasRow && aliasRow.remarks) {
-           try { aliases = JSON.parse(aliasRow.remarks); } catch(e) {}
+           try { aliases = JSON.parse(aliasRow.remarks); } catch { /* ignore malformed JSON */ }
         }
         
         let grouped = groupTransactions(allPayments, aliases);
@@ -109,7 +109,7 @@ export default async function handler(req, res) {
       if (!transactions || !Array.isArray(transactions)) {
         return res.status(400).json({ error: 'Invalid payload' });
       }
-      const { data, error } = await supabase.from('payments').upsert(transactions, { onConflict: 'source_hash' });
+      const { error } = await supabase.from('payments').upsert(transactions, { onConflict: 'source_hash' });
       if (error) throw error;
       return res.status(200).json({ success: true, count: transactions.length });
     } catch (err) {
@@ -259,16 +259,10 @@ async function handlePut(req, res, supabase) {
     if (account_number !== undefined) updates.account_number = account_number === "" ? null : account_number;
     if (remarks !== undefined) updates.remarks = remarks === "" ? null : remarks;
     
-    const { data: existing, error: fetchErr } = await supabase.from('payments').select('*').eq('id', id).single();
+    const { error: fetchErr } = await supabase.from('payments').select('id').eq('id', id).single();
     if (fetchErr) {
       return res.status(404).json({ error: 'Payment not found' });
     }
-
-    const merged = { ...existing, ...updates };
-    const hasAmount = merged.amount !== null && merged.amount > 0;
-    const hasId = merged.transaction_id || merged.upi_id || merged.account_number;
-    
-    // updates.status removed since it is obsolete
 
     const { data, error } = await supabase
       .from('payments')

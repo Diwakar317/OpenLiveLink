@@ -18,7 +18,7 @@ const vercelApiPlugin = () => ({
             let body = '';
             req.on('data', chunk => { body += chunk.toString(); });
             req.on('end', async () => {
-              try { req.body = body ? JSON.parse(body) : {}; } catch (e) { req.body = {}; }
+              try { req.body = body ? JSON.parse(body) : {}; } catch { req.body = {}; }
               req.query = Object.fromEntries(urlObj.searchParams);
               
               res.status = (code) => { res.statusCode = code; return res; };

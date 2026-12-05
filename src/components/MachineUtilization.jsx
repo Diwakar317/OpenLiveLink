@@ -1,7 +1,5 @@
-import { useState, useEffect, useMemo, forwardRef } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
-import DatePicker from 'react-datepicker';
-import 'react-datepicker/dist/react-datepicker.css';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -13,6 +11,10 @@ import {
   Brush,
 } from 'recharts';
 import { Clock, Fuel, TrendingDown } from 'lucide-react';
+import { PageHeader } from './ui/PageHeader';
+import { StatCard } from './ui/StatCard';
+import { StatusFeedback } from './ui/StatusFeedback';
+import { TimelineDatePicker } from './ui/TimelineDatePicker';
 
 function formatMinutes(totalMins) {
   const hrs = Math.floor(totalMins / 60);
@@ -46,18 +48,25 @@ function buildEngineSegments(timelineObj) {
   return segments;
 }
 
-const DatePickerButton = forwardRef(({ value, onClick, className }, ref) => (
-  <button type="button" ref={ref} onClick={onClick} className={`${className} text-left cursor-pointer`}>
-    {value}
-  </button>
-));
+function formatMinuteOfDay(min) {
+  const clamped = Math.max(0, Math.min(1439, min));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 function MachineUtilization() {
   const [date, setDate] = useState(new Date());
   const [availableDates, setAvailableDates] = useState([]);
   const [record, setRecord] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [hoverMinute, setHoverMinute] = useState(null);
+
+  const latestAvailableDate = useMemo(() => {
+    if (availableDates.length === 0) return null;
+    return availableDates.reduce((latest, d) => (d > latest ? d : latest), availableDates[0]);
+  }, [availableDates]);
 
   useEffect(() => {
     const fetchAvailableDates = async () => {
@@ -77,43 +86,42 @@ function MachineUtilization() {
     fetchAvailableDates();
   }, []);
 
+  const fetchUtilizationForDate = useCallback(async (selectedDate) => {
+    setLoading(true);
+    setError(null);
+    const y = selectedDate.getFullYear();
+    const m = String(selectedDate.getMonth() + 1).padStart(2, '0');
+    const d = String(selectedDate.getDate()).padStart(2, '0');
+    const dateString = `${y}-${m}-${d}`;
+
+    const { data, error: fetchError } = await supabase
+      .from('machine_utilization')
+      .select('*')
+      .eq('date', dateString)
+      .maybeSingle();
+
+    if (fetchError) {
+      console.error('Error fetching utilization:', fetchError.message);
+      setError('Could not load machine utilization data for this date.');
+      setRecord(null);
+    } else {
+      setRecord(data);
+    }
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
-    const fetchUtilizationForDate = async (selectedDate) => {
-      setLoading(true);
-      const y = selectedDate.getFullYear();
-      const m = String(selectedDate.getMonth() + 1).padStart(2, '0');
-      const d = String(selectedDate.getDate()).padStart(2, '0');
-      const dateString = `${y}-${m}-${d}`;
-
-      const { data, error } = await supabase
-        .from('machine_utilization')
-        .select('*')
-        .eq('date', dateString)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Error fetching utilization:', error.message);
-        setRecord(null);
-      } else {
-        setRecord(data);
-      }
-      setLoading(false);
-    };
-
     fetchUtilizationForDate(date);
     setHoverMinute(null);
-  }, [date]);
+  }, [date, fetchUtilizationForDate]);
 
-  const segments = useMemo(
-    () => buildEngineSegments(record?.engine_timeline),
-    [record]
-  );
+  const segments = useMemo(() => buildEngineSegments(record?.engine_timeline), [record]);
 
   const fuelData = useMemo(() => {
     const logs = Array.isArray(record?.fuel_logs) ? record.fuel_logs : [];
     return logs.map((item) => {
       const timePart = (item.transactionTime || '').split(' ')[1] || '';
-      const shortTime = timePart.slice(0, 5); // HH:MM
+      const shortTime = timePart.slice(0, 5);
       return {
         time: shortTime,
         fullTime: item.transactionTime,
@@ -124,116 +132,116 @@ function MachineUtilization() {
 
   const latestFuel = fuelData.length > 0 ? fuelData[fuelData.length - 1].fuel : null;
   const firstFuel = fuelData.length > 0 ? fuelData[0].fuel : null;
-  const fuelDelta =
-    firstFuel !== null && latestFuel !== null ? latestFuel - firstFuel : null;
+  const fuelDelta = firstFuel !== null && latestFuel !== null ? latestFuel - firstFuel : null;
+
+  const setMinuteCursor = (min) => {
+    const clamped = Math.max(0, Math.min(1439, min));
+    const seg = segments.find((s) => clamped >= s.start && clamped < s.end);
+    const state =
+      seg?.state === '1' ? 'Engine ON' : seg?.state === '0' ? 'Engine OFF' : 'No Data';
+    setHoverMinute({
+      min: clamped,
+      time: formatMinuteOfDay(clamped),
+      state,
+      ratio: clamped / 1440,
+    });
+  };
 
   const inspectMinute = (clientX, rect) => {
     const ratio = Math.max(0, Math.min(0.999, (clientX - rect.left) / rect.width));
-    const min = Math.floor(ratio * 1440);
-    const hh = String(Math.floor(min / 60)).padStart(2, '0');
-    const mm = String(min % 60).padStart(2, '0');
-    const seg = segments.find((s) => min >= s.start && min < s.end);
-    const state = seg?.state === '1' ? 'Engine ON' : seg?.state === '0' ? 'Engine OFF' : 'No Data';
-    setHoverMinute({ time: `${hh}:${mm}`, state, ratio });
+    setMinuteCursor(Math.floor(ratio * 1440));
+  };
+
+  const handleScrubberKeyDown = (e) => {
+    const step = e.shiftKey ? 60 : 15;
+    const currentMin = hoverMinute ? hoverMinute.min : 0;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setMinuteCursor(hoverMinute ? currentMin + step : 0);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setMinuteCursor(hoverMinute ? currentMin - step : 0);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setMinuteCursor(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setMinuteCursor(1439);
+    } else if (e.key === 'Escape') {
+      setHoverMinute(null);
+    }
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 p-3 md:p-6">
+    <div className="flex-1 overflow-y-auto bg-slate-50 p-3 md:p-6 w-full">
       <div className="max-w-6xl mx-auto space-y-4 md:space-y-6">
-        {/* Header & DatePicker (mirrors FleetDashboard) */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h2 className="text-base md:text-lg font-bold text-slate-900">
-              Machine Utilization
-            </h2>
-            <p className="text-xs text-slate-500">
-              Engine runtime & fuel level timeline
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-              Timeline Date
-            </label>
-            <DatePicker
+        <PageHeader
+          title="Machine Utilization"
+          subtitle="Engine runtime & fuel level timeline"
+          actions={
+            <TimelineDatePicker
+              id="utilization-timeline-date"
+              label="Timeline Date"
               selected={date}
-              onChange={(d) => d && setDate(d)}
-              includeDates={availableDates.length > 0 ? availableDates : undefined}
-              dateFormat="yyyy-MM-dd"
-              customInput={<DatePickerButton className="border border-slate-300 bg-white rounded-lg px-3 py-1.5 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 shadow-sm w-36" />}
+              onChange={(d) => setDate(d)}
+              availableDates={availableDates}
+              popperPlacement="bottom-end"
             />
-          </div>
-        </div>
+          }
+        />
 
         {loading ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500 font-medium">
-            Loading utilization data...
-          </div>
+          <StatusFeedback type="loading" message="Loading utilization data..." />
+        ) : error ? (
+          <StatusFeedback
+            type="error"
+            title="Unable to load utilization"
+            message={error}
+            actionLabel="Retry"
+            onAction={() => fetchUtilizationForDate(date)}
+          />
         ) : !record ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500 font-medium">
-            No utilization data recorded for this date yet.
-          </div>
+          <StatusFeedback
+            type="empty"
+            message="No utilization data recorded for this date yet."
+            actionLabel={latestAvailableDate ? 'Jump to Latest Recorded Date' : undefined}
+            onAction={latestAvailableDate ? () => setDate(latestAvailableDate) : undefined}
+          />
         ) : (
           <>
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex items-center gap-3">
-                <div className="p-2.5 rounded-lg bg-yellow-100 text-yellow-700">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                    Engine On Time
-                  </div>
-                  <div className="text-xl font-bold text-slate-900 tabular-nums">
-                    {segments.length > 0 ? formatMinutes(record.engine_on_minutes || 0) : '—'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex items-center gap-3">
-                <div className="p-2.5 rounded-lg bg-purple-100 text-purple-700">
-                  <Fuel className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                    Latest Fuel Level
-                  </div>
-                  <div className="text-xl font-bold text-slate-900 tabular-nums">
-                    {latestFuel !== null ? `${latestFuel}%` : '—'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex items-center gap-3">
-                <div className="p-2.5 rounded-lg bg-slate-100 text-slate-700">
-                  <TrendingDown className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                    Fuel Change
-                  </div>
-                  <div className="text-xl font-bold text-slate-900 tabular-nums">
-                    {fuelDelta !== null ? (
-                      <>
-                        {fuelDelta > 0 ? `+${fuelDelta}%` : `${fuelDelta}%`}
-                        <span className="text-xs font-normal text-slate-500 ml-1.5">
-                          ({firstFuel}% → {latestFuel}%)
-                        </span>
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </div>
-                </div>
-              </div>
+              <StatCard
+                label="Engine On Time"
+                value={segments.length > 0 ? formatMinutes(record.engine_on_minutes || 0) : '—'}
+                icon={<Clock className="w-5 h-5" aria-hidden="true" />}
+                iconClassName="bg-yellow-100 text-yellow-700"
+              />
+              <StatCard
+                label="Latest Fuel Level"
+                value={latestFuel !== null ? `${latestFuel}%` : '—'}
+                icon={<Fuel className="w-5 h-5" aria-hidden="true" />}
+                iconClassName="bg-purple-100 text-purple-700"
+              />
+              <StatCard
+                label="Fuel Change"
+                value={
+                  fuelDelta !== null
+                    ? fuelDelta > 0
+                      ? `+${fuelDelta}%`
+                      : `${fuelDelta}%`
+                    : '—'
+                }
+                subtext={fuelDelta !== null ? `(${firstFuel}% → ${latestFuel}%)` : undefined}
+                icon={<TrendingDown className="w-5 h-5" aria-hidden="true" />}
+                iconClassName="bg-slate-100 text-slate-700"
+              />
             </div>
 
             {/* Engine Chart (24-Hour Horizontal Bar) */}
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 md:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm md:text-base font-bold text-slate-800">
-                  Engine Chart
-                </h3>
+                <h2 className="text-sm md:text-base font-bold text-slate-900">Engine Chart</h2>
                 <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
                   <span className="flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded-sm bg-yellow-400 inline-block border border-yellow-500/40" />
@@ -243,8 +251,15 @@ function MachineUtilization() {
                     <span className="w-3 h-3 rounded-sm bg-[#b8b59f] inline-block" />
                     Engine Off
                   </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-sm bg-slate-50 border border-slate-300 inline-block" />
+                    No Data
+                  </span>
                   {hoverMinute && (
-                    <span className="font-mono font-semibold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">
+                    <span
+                      aria-live="polite"
+                      className="font-mono font-semibold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200"
+                    >
                       {hoverMinute.time} · {hoverMinute.state}
                     </span>
                   )}
@@ -252,50 +267,70 @@ function MachineUtilization() {
               </div>
 
               {segments.length === 0 ? (
-                <div className="py-6 text-center text-sm text-slate-500">
+                <div className="py-6 text-center text-sm text-slate-600">
                   No engine utilization data available from JCB API for this date.
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                <div
-                  className="relative w-full h-24 sm:h-16 md:h-14 bg-slate-50 border border-slate-200 rounded-md overflow-hidden cursor-crosshair touch-none"
-                  onMouseMove={(e) => inspectMinute(e.clientX, e.currentTarget.getBoundingClientRect())}
-                  onTouchStart={(e) => {
-                    if (e.touches[0]) inspectMinute(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
-                  }}
-                  onTouchMove={(e) => {
-                    if (e.touches[0]) inspectMinute(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
-                  }}
-                  onMouseLeave={() => setHoverMinute(null)}
-                >
-                  {segments.map((seg, i) => {
-                    if (seg.state === 'h') return null;
-                    const leftPct = (seg.start / 1440) * 100;
-                    const widthPct = ((seg.end - seg.start) / 1440) * 100;
-                    return (
+                <div className="space-y-1.5 select-none">
+                  <div
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="24-hour engine runtime scrubber. Use left or right arrow keys to inspect time."
+                    aria-valuemin={0}
+                    aria-valuemax={1439}
+                    aria-valuenow={hoverMinute ? hoverMinute.min : 0}
+                    aria-valuetext={
+                      hoverMinute
+                        ? `${hoverMinute.time}, ${hoverMinute.state}`
+                        : 'Use arrow keys to inspect timeline'
+                    }
+                    onKeyDown={handleScrubberKeyDown}
+                    onBlur={() => setHoverMinute(null)}
+                    className="relative w-full h-24 sm:h-16 md:h-14 bg-slate-50 border border-slate-200 rounded-md overflow-hidden cursor-crosshair touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500"
+                    onMouseMove={(e) =>
+                      inspectMinute(e.clientX, e.currentTarget.getBoundingClientRect())
+                    }
+                    onTouchStart={(e) => {
+                      if (e.touches[0]) {
+                        inspectMinute(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+                      }
+                    }}
+                    onTouchMove={(e) => {
+                      if (e.touches[0]) {
+                        inspectMinute(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+                      }
+                    }}
+                    onTouchEnd={() => setHoverMinute(null)}
+                    onMouseLeave={() => setHoverMinute(null)}
+                  >
+                    {segments.map((seg, i) => {
+                      if (seg.state === 'h') return null;
+                      const leftPct = (seg.start / 1440) * 100;
+                      const widthPct = ((seg.end - seg.start) / 1440) * 100;
+                      return (
+                        <div
+                          key={i}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          className={`absolute top-0 bottom-0 ${
+                            seg.state === '1' ? 'bg-yellow-400' : 'bg-[#b8b59f]'
+                          }`}
+                        />
+                      );
+                    })}
+                    {hoverMinute && (
                       <div
-                        key={i}
-                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                        className={`absolute top-0 bottom-0 ${
-                          seg.state === '1' ? 'bg-yellow-400' : 'bg-[#b8b59f]'
-                        }`}
+                        style={{ left: `${hoverMinute.ratio * 100}%` }}
+                        className="absolute top-0 bottom-0 w-0.5 bg-slate-900 pointer-events-none"
                       />
-                    );
-                  })}
-                  {hoverMinute && (
-                    <div
-                      style={{ left: `${hoverMinute.ratio * 100}%` }}
-                      className="absolute top-0 bottom-0 w-0.5 bg-slate-900 pointer-events-none"
-                    />
-                  )}
-                </div>
+                    )}
+                  </div>
 
-                {/* Hour Labels (every 3h on mobile, every 2h on desktop) */}
-                <div className="flex justify-between text-[10px] md:text-xs text-slate-500 font-mono px-0.5">
-                  {[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => (
-                    <span key={h}>{String(h === 24 ? 23 : h).padStart(2, '0')}:00</span>
-                  ))}
-                </div>
+                  {/* Proportional 4-hour ticks spanning 00:00 to 24:00 */}
+                  <div className="flex justify-between text-[11px] md:text-xs text-slate-600 font-mono px-0.5">
+                    {[0, 4, 8, 12, 16, 20, 24].map((h) => (
+                      <span key={h}>{String(h).padStart(2, '0')}:00</span>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -303,16 +338,14 @@ function MachineUtilization() {
             {/* Fuel Level % Chart */}
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 md:p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm md:text-base font-bold text-slate-800">
-                  Fuel Level (%)
-                </h3>
-                <span className="text-xs text-slate-500">
+                <h2 className="text-sm md:text-base font-bold text-slate-900">Fuel Level (%)</h2>
+                <span className="text-xs font-medium text-slate-600 tabular-nums">
                   {fuelData.length} readings
                 </span>
               </div>
 
               {fuelData.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-500">
+                <div className="py-10 text-center text-sm text-slate-600">
                   No fuel readings recorded for this date.
                 </div>
               ) : (
@@ -320,7 +353,7 @@ function MachineUtilization() {
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart
                       data={fuelData}
-                      margin={{ top: 10, right: 12, left: -16, bottom: 0 }}
+                      margin={{ top: 10, right: 12, left: -4, bottom: 0 }}
                     >
                       <defs>
                         <linearGradient id="fuelGradient" x1="0" y1="0" x2="0" y2="1">
@@ -329,15 +362,12 @@ function MachineUtilization() {
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis
-                        dataKey="time"
-                        tick={{ fontSize: 11, fill: '#64748b' }}
-                        minTickGap={24}
-                      />
+                      <XAxis dataKey="time" tick={{ fontSize: 11, fill: '#475569' }} minTickGap={24} />
                       <YAxis
+                        width={42}
                         domain={[0, 100]}
                         ticks={[0, 20, 40, 60, 80, 100]}
-                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        tick={{ fontSize: 11, fill: '#475569' }}
                         unit="%"
                       />
                       <Tooltip
@@ -361,9 +391,10 @@ function MachineUtilization() {
                       {fuelData.length > 10 && (
                         <Brush
                           dataKey="time"
-                          height={22}
+                          ariaLabel="Zoom fuel level timeline"
+                          height={28}
                           stroke="#94a3b8"
-                          travellerWidth={8}
+                          travellerWidth={14}
                         />
                       )}
                     </AreaChart>

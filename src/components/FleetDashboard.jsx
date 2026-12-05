@@ -1,12 +1,12 @@
-import { useState, useEffect, useRef, useMemo, forwardRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 import { MapContainer, TileLayer, Marker, Polyline, Popup, useMap } from 'react-leaflet';
-import DatePicker from 'react-datepicker';
-import 'react-datepicker/dist/react-datepicker.css';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import 'leaflet-polylinedecorator';
 import '../index.css';
+import { TimelineDatePicker } from './ui/TimelineDatePicker';
+import { StatusFeedback } from './ui/StatusFeedback';
 
 function getDisplayStatus(loc) {
   const base = (loc.status || '').split('#')[0] || loc.status || '';
@@ -139,61 +139,71 @@ function ArrowDecorator({ positions }) {
   return null;
 }
 
-function MapController({ selectedLocation, markerRefs }) {
+function MapController({ locations, selectedLocation, markerRefs }) {
   const map = useMap();
-  
+
+  // Center on the latest activity point whenever the loaded timeline changes
   useEffect(() => {
-    if (selectedLocation && map) {
-      // Use setView instead of flyTo. setView just slides the map over, 
-      // which is much better for points that are very close together.
-      map.setView([selectedLocation.latitude, selectedLocation.longitude], 16, {
-        animate: true,
-        duration: 0.5
-      });
-      
-      // Use a simple timeout instead of listening for map events. 
-      // Map events can misfire if you click two points very close together!
-      const timer = setTimeout(() => {
-         const marker = markerRefs.current[selectedLocation.id];
-         if (marker) {
-            marker.openPopup();
-         }
-      }, 550); // Wait just slightly longer than the 0.5s pan animation
-      
-      return () => clearTimeout(timer); // Clean up if user clicks another row quickly
-    }
+    if (!map || locations.length === 0) return;
+    const latest = locations[locations.length - 1];
+    map.setView([latest.latitude, latest.longitude], 14, { animate: false });
+  }, [locations, map]);
+
+  useEffect(() => {
+    if (!selectedLocation || !map) return undefined;
+
+    const openSelectedPopup = () => {
+      const marker = markerRefs.current[selectedLocation.id];
+      if (marker) {
+        marker.openPopup();
+      }
+    };
+
+    map.once('moveend', openSelectedPopup);
+    map.setView([selectedLocation.latitude, selectedLocation.longitude], 16, {
+      animate: true,
+      duration: 0.3,
+    });
+
+    const fallbackTimer = setTimeout(openSelectedPopup, 380);
+
+    return () => {
+      map.off('moveend', openSelectedPopup);
+      clearTimeout(fallbackTimer);
+    };
   }, [selectedLocation, map, markerRefs]);
 
   return null;
 }
 
-const DatePickerButton = forwardRef(({ value, onClick, className }, ref) => (
-  <button type="button" ref={ref} onClick={onClick} className={`${className} text-left`}>
-    {value}
-  </button>
-));
-
 function FleetDashboard() {
   const [date, setDate] = useState(new Date());
   const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [tileError, setTileError] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState(null);
   const [availableDates, setAvailableDates] = useState([]);
+  const [mobilePane, setMobilePane] = useState('split'); // 'split' | 'map' | 'timeline'
   const markerRefs = useRef({});
   const tableContainerRef = useRef(null);
   const positions = useMemo(
-    () => locations.map(loc => [loc.latitude, loc.longitude]),
+    () => locations.map((loc) => [loc.latitude, loc.longitude]),
     [locations]
   );
 
+  const latestAvailableDate = useMemo(() => {
+    if (availableDates.length === 0) return null;
+    return availableDates.reduce((latest, d) => (d > latest ? d : latest), availableDates[0]);
+  }, [availableDates]);
+
   useEffect(() => {
     const fetchAvailableDates = async () => {
-      // Lightning-fast lookup from the aggregate table!
       const { data } = await supabase.from('active_dates').select('active_date');
       if (data) {
-        const dateObjects = data.map(row => {
-           const [year, month, day] = row.active_date.split('-');
-           return new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
+        const dateObjects = data.map((row) => {
+          const [year, month, day] = row.active_date.split('-');
+          return new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
         });
         setAvailableDates(dateObjects);
       }
@@ -201,21 +211,10 @@ function FleetDashboard() {
     fetchAvailableDates();
   }, []);
 
-  useEffect(() => {
-    fetchDataForDate(date);
-    setSelectedLocation(null); // Reset selection when date changes
-  }, [date]);
-
-  // Auto-scroll the events table to the latest (last) entry whenever data loads
-  useEffect(() => {
-    if (!loading && locations.length > 0 && tableContainerRef.current) {
-      tableContainerRef.current.scrollTop = tableContainerRef.current.scrollHeight;
-    }
-  }, [locations, loading]);
-
-  const fetchDataForDate = async (selectedDate) => {
+  const fetchDataForDate = useCallback(async (selectedDate) => {
     setLoading(true);
-    
+    setError(null);
+
     const year = selectedDate.getFullYear();
     const month = String(selectedDate.getMonth() + 1).padStart(2, '0');
     const day = String(selectedDate.getDate()).padStart(2, '0');
@@ -225,60 +224,151 @@ function FleetDashboard() {
     const startOfDay = `${dateString}T00:00:00+05:30`;
     const endOfDay = `${dateString}T23:59:59+05:30`;
 
-    const { data, error } = await supabase
+    const { data, error: fetchError } = await supabase
       .from('machine_locations')
       .select('*')
       .gte('timestamp', startOfDay)
       .lte('timestamp', endOfDay)
       .order('timestamp', { ascending: true });
 
-    if (error) {
-      console.error("Error fetching data:", error);
+    if (fetchError) {
+      console.error('Error fetching data:', fetchError);
+      setError('Could not load GPS activity for this date.');
+      setLocations([]);
     } else {
       setLocations(data || []);
     }
     setLoading(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchDataForDate(date);
+    setSelectedLocation(null);
+  }, [date, fetchDataForDate]);
+
+  // Auto-scroll the events table to the latest (last) entry whenever data loads
+  useEffect(() => {
+    if (!loading && locations.length > 0 && tableContainerRef.current) {
+      tableContainerRef.current.scrollTop = tableContainerRef.current.scrollHeight;
+    }
+  }, [locations, loading]);
+
+  const mapHeightClass =
+    mobilePane === 'map'
+      ? 'h-full md:h-auto'
+      : mobilePane === 'timeline'
+      ? 'hidden md:block md:h-auto'
+      : 'h-[45%] md:h-auto';
+
+  const timelineHeightClass =
+    mobilePane === 'timeline'
+      ? 'h-full md:h-auto'
+      : mobilePane === 'map'
+      ? 'hidden md:flex md:h-auto'
+      : 'h-[55%] md:h-auto';
 
   return (
-    <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
-        
-        {/* Left Side: Glassmorphic Data Table & Controls */}
-        <div className="w-full h-1/2 md:h-auto md:w-1/2 p-4 md:p-6 flex flex-col bg-slate-50 border-t md:border-t-0 md:border-r border-slate-200 shadow-xl overflow-hidden z-10 order-last md:order-first">
-          
-          <div className="mb-4 md:mb-6 flex flex-col gap-2 relative z-50">
-            <label className="text-xs font-bold text-slate-500 uppercase tracking-widest">Select Timeline</label>
-            <DatePicker 
-              selected={date} 
-              onChange={(d) => setDate(d)}
-              includeDates={availableDates.length > 0 ? availableDates : undefined}
-              dateFormat="yyyy-MM-dd"
-              popperPlacement="bottom-start"
-              wrapperClassName="w-full sm:w-48"
-              customInput={<DatePickerButton className="bg-white border border-slate-300 p-2 md:p-2.5 rounded-lg shadow-sm w-full text-slate-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 transition-all cursor-pointer text-sm md:text-base" />}
-            />
-          </div>
+    <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative w-full">
+      {/* Mobile Pane Mode Bar */}
+      <div className="md:hidden bg-white border-b border-slate-200 px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 z-20">
+        <h1 className="text-sm font-bold text-slate-900">Event Map</h1>
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+          {[
+            { id: 'split', label: 'Split' },
+            { id: 'map', label: 'Map' },
+            { id: 'timeline', label: 'Timeline' },
+          ].map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setMobilePane(mode.id)}
+              aria-pressed={mobilePane === mode.id}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                mobilePane === mode.id
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
-          <div ref={tableContainerRef} className="flex-1 overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm relative">
-            {loading ? (
-              <div className="absolute inset-0 flex items-center justify-center text-slate-500 font-medium text-sm md:text-base">Syncing Data...</div>
-            ) : locations.length === 0 ? (
-              <div className="absolute inset-0 flex items-center justify-center text-slate-500 font-medium text-sm md:text-base">No activity recorded on this date.</div>
-            ) : (
-              <table className="min-w-full text-left text-xs md:text-sm whitespace-nowrap">
-                <thead className="uppercase tracking-wider border-b border-slate-200 bg-slate-50 font-bold text-slate-500 sticky top-0 z-20">
-                  <tr>
-                    <th scope="col" className="px-4 md:px-6 py-3 md:py-4">Seq</th>
-                    <th scope="col" className="px-4 md:px-6 py-3 md:py-4">Events</th>
-                    <th scope="col" className="px-4 md:px-6 py-3 md:py-4">Status</th>
-                    <th scope="col" className="px-4 md:px-6 py-3 md:py-4">Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {locations.map((loc, index) => {
-                    const statusName = getDisplayStatus(loc);
-                    const isSelected = selectedLocation && selectedLocation.id === loc.id;
-                    const dotColor = statusName === 'ENGINE_ON'
+      {/* Left Side: Data Table & Controls */}
+      <div
+        className={`w-full ${timelineHeightClass} md:w-1/2 p-3 md:p-6 flex flex-col bg-slate-50 border-t md:border-t-0 md:border-r border-slate-200 shadow-xl overflow-hidden z-10 order-last md:order-first`}
+      >
+        <div className="mb-3 md:mb-5 flex flex-wrap items-end justify-between gap-3 relative z-50">
+          <div className="hidden md:block">
+            <h1 className="text-lg font-bold text-slate-900">Event Map</h1>
+            <p className="text-xs text-slate-600">GPS route & engine telemetry events</p>
+          </div>
+          <TimelineDatePicker
+            id="fleet-timeline-date"
+            label="Select Timeline"
+            selected={date}
+            onChange={(d) => setDate(d)}
+            availableDates={availableDates}
+            popperPlacement="bottom-start"
+            stacked
+          />
+        </div>
+
+        <div
+          ref={tableContainerRef}
+          className="flex-1 overflow-y-auto overflow-x-hidden rounded-xl border border-slate-200 bg-white shadow-sm relative"
+        >
+          {loading ? (
+            <StatusFeedback
+              type="loading"
+              compact
+              message="Syncing timeline data..."
+              className="h-full border-0 shadow-none"
+            />
+          ) : error ? (
+            <StatusFeedback
+              type="error"
+              compact
+              title="Timeline unavailable"
+              message={error}
+              actionLabel="Retry"
+              onAction={() => fetchDataForDate(date)}
+              className="h-full border-0 rounded-none"
+            />
+          ) : locations.length === 0 ? (
+            <StatusFeedback
+              type="empty"
+              compact
+              message="No activity recorded on this date."
+              actionLabel={latestAvailableDate ? 'Jump to Latest Active Date' : undefined}
+              onAction={latestAvailableDate ? () => setDate(latestAvailableDate) : undefined}
+              className="h-full border-0 shadow-none"
+            />
+          ) : (
+            <table className="w-full text-left text-xs md:text-sm table-fixed">
+              <thead className="uppercase tracking-wider border-b border-slate-200 bg-slate-50 font-bold text-slate-600 sticky top-0 z-20">
+                <tr>
+                  <th scope="col" className="w-12 sm:w-14 px-2.5 sm:px-4 py-2.5 md:py-3.5">
+                    Seq
+                  </th>
+                  <th scope="col" className="px-2.5 sm:px-4 py-2.5 md:py-3.5">
+                    Events
+                  </th>
+                  <th
+                    scope="col"
+                    className="w-24 sm:w-28 md:w-32 px-2.5 sm:px-4 py-2.5 md:py-3.5 text-right"
+                  >
+                    Time
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {locations.map((loc, index) => {
+                  const statusName = getDisplayStatus(loc);
+                  const isSelected = selectedLocation && selectedLocation.id === loc.id;
+                  const dotColor =
+                    statusName === 'ENGINE_ON'
                       ? 'bg-green-500'
                       : statusName === 'ENGINE_OFF'
                       ? 'bg-amber-500'
@@ -287,89 +377,178 @@ function FleetDashboard() {
                       : statusName === 'Low Fuel Cleared'
                       ? 'bg-teal-500'
                       : 'bg-blue-500';
-                    return (
-                      <tr 
-                        key={loc.id} 
-                        onClick={() => setSelectedLocation(loc)}
-                        className={`border-b border-slate-100 transition-all duration-300 cursor-pointer ${
-                          isSelected 
-                            ? 'bg-yellow-50/80 border-l-4 border-l-yellow-500 shadow-sm' 
-                            : 'hover:bg-slate-50 hover:-translate-y-px hover:shadow-md border-l-4 border-l-transparent'
-                        }`}
-                      >
-                        <td className="px-4 md:px-6 py-3 md:py-4 text-slate-600">{index + 1}</td>
-                        <td className="px-4 md:px-6 py-3 md:py-4 font-semibold text-slate-800 truncate max-w-[120px] md:max-w-none">{statusName}</td>
-                        <td className="px-4 md:px-6 py-3 md:py-4">
-                          <div className={`w-2 h-2 md:w-2.5 md:h-2.5 rounded-full ${dotColor}`}></div>
-                        </td>
-                        <td className="px-4 md:px-6 py-3 md:py-4 text-slate-500 tracking-wide font-medium">{new Date(loc.timestamp).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-
-        {/* Right Side: Interactive Map */}
-        <div className="w-full h-1/2 md:h-auto md:w-1/2 bg-slate-200 relative z-0 order-first md:order-last">
-          <MapContainer 
-            key={locations.length > 0 ? locations[locations.length - 1].id : 'empty'}  
-            center={locations.length > 0 ? [locations[locations.length - 1].latitude, locations[locations.length - 1].longitude] : [26.84, 81.02]} 
-            zoom={14} 
-            className="w-full h-full absolute inset-0"
-          >
-            <TileLayer
-              url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
-              attribution='&copy; <a href="https://www.google.com/maps">Google Maps</a>'
-            />
-            <MapController selectedLocation={selectedLocation} markerRefs={markerRefs} />
-            {locations.length > 0 && (
-              <>
-                <Polyline 
-                  positions={positions} 
-                  color="#334155"
-                  weight={2}
-                  opacity={0.45}
-                />
-                <ArrowDecorator positions={positions} />
-                {locations.map((loc, index) => {
-                  const statusName = getDisplayStatus(loc);
-                  const isStart = index === 0;
-                  const isEnd = index === locations.length - 1;
-                  const isSelected = selectedLocation && selectedLocation.id === loc.id;
-                  const markerIcon = createMarkerIcon({ isStart, isEnd, statusName, isSelected });
-                  const zIndexOffset = isEnd ? 1000 : isSelected ? 900 : isStart ? 500 : statusName === 'Low Fuel Alert' ? 400 : (statusName.includes('ENGINE') || statusName === 'Low Fuel Cleared' ? 200 : 0);
+                  const timeText = new Date(loc.timestamp).toLocaleTimeString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  });
 
                   return (
-                    <Marker 
-                      key={loc.id} 
-                      position={[loc.latitude, loc.longitude]} 
-                      icon={markerIcon}
-                      zIndexOffset={zIndexOffset}
-                      ref={(ref) => {
-                        if (ref) {
-                          markerRefs.current[loc.id] = ref;
-                        }
-                      }}
+                    <tr
+                      key={loc.id}
+                      onClick={() => setSelectedLocation(loc)}
+                      aria-selected={isSelected}
+                      className={`transition-colors duration-200 cursor-pointer border-l-4 ${
+                        isSelected
+                          ? 'bg-yellow-50/90 border-l-yellow-500 shadow-sm'
+                          : 'hover:bg-slate-50 border-l-transparent'
+                      }`}
                     >
-                      <Popup autoPan={false} className="custom-popup">
-                        <div className="font-sans bg-white p-2 text-slate-800 rounded-md shadow-sm">
-                          <b className="text-yellow-600 text-lg">Step {index + 1}</b><br/>
-                          <span className="text-slate-500 text-xs uppercase tracking-wider">Time:</span> {new Date(loc.timestamp).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' })}<br/>
-                          <span className="text-slate-500 text-xs uppercase tracking-wider">Status:</span> <b className="text-slate-900">{statusName}</b>
-                        </div>
-                      </Popup>
-                    </Marker>
+                      <td className="px-2.5 sm:px-4 py-2.5 md:py-3.5 text-slate-600 tabular-nums">
+                        {index + 1}
+                      </td>
+                      <td className="px-2.5 sm:px-4 py-2.5 md:py-3.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedLocation(loc);
+                          }}
+                          aria-label={`Step ${index + 1}: ${statusName} at ${timeText}`}
+                          className="w-full text-left inline-flex items-center gap-2 font-semibold text-slate-800 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-500 cursor-pointer"
+                        >
+                          <span
+                            className={`w-2 h-2 md:w-2.5 md:h-2.5 rounded-full shrink-0 ${dotColor}`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{statusName}</span>
+                        </button>
+                      </td>
+                      <td className="px-2.5 sm:px-4 py-2.5 md:py-3.5 text-right text-slate-600 font-medium tabular-nums whitespace-nowrap">
+                        {timeText}
+                      </td>
+                    </tr>
                   );
                 })}
-              </>
-            )}
-          </MapContainer>
+              </tbody>
+            </table>
+          )}
         </div>
+      </div>
 
-      </main>
+      {/* Right Side: Interactive Map */}
+      <div
+        className={`w-full ${mapHeightClass} md:w-1/2 bg-slate-200 relative z-0 order-first md:order-last`}
+      >
+        <MapContainer
+          center={[26.84, 81.02]}
+          zoom={14}
+          className="w-full h-full absolute inset-0"
+        >
+          <TileLayer
+            url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}"
+            attribution='&copy; <a href="https://www.google.com/maps">Google Maps</a>'
+            eventHandlers={{
+              tileerror: () => setTileError(true),
+              load: () => setTileError(false),
+            }}
+          />
+          <MapController
+            locations={locations}
+            selectedLocation={selectedLocation}
+            markerRefs={markerRefs}
+          />
+          {locations.length > 0 && (
+            <>
+              <Polyline positions={positions} color="#334155" weight={2} opacity={0.45} />
+              <ArrowDecorator positions={positions} />
+              {locations.map((loc, index) => {
+                const statusName = getDisplayStatus(loc);
+                const isStart = index === 0;
+                const isEnd = index === locations.length - 1;
+                const isSelected = selectedLocation && selectedLocation.id === loc.id;
+                const markerIcon = createMarkerIcon({ isStart, isEnd, statusName, isSelected });
+                const zIndexOffset = isSelected
+                  ? 1100
+                  : isEnd
+                  ? 1000
+                  : isStart
+                  ? 500
+                  : statusName === 'Low Fuel Alert'
+                  ? 400
+                  : statusName.includes('ENGINE') || statusName === 'Low Fuel Cleared'
+                  ? 200
+                  : 0;
+                const timeText = new Date(loc.timestamp).toLocaleTimeString('en-IN', {
+                  timeZone: 'Asia/Kolkata',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                });
+
+                return (
+                  <Marker
+                    key={loc.id}
+                    position={[loc.latitude, loc.longitude]}
+                    icon={markerIcon}
+                    zIndexOffset={zIndexOffset}
+                    title={`Step ${index + 1}: ${statusName} (${timeText})`}
+                    alt={`Step ${index + 1}: ${statusName} (${timeText})`}
+                    ref={(ref) => {
+                      if (ref) {
+                        markerRefs.current[loc.id] = ref;
+                      }
+                    }}
+                  >
+                    <Popup autoPan autoPanPadding={[24, 24]} className="custom-popup">
+                      <div className="font-sans bg-white p-2 text-slate-800 rounded-md shadow-sm">
+                        <b className="text-yellow-700 text-base">Step {index + 1}</b>
+                        <br />
+                        <span className="text-slate-600 text-xs uppercase tracking-wider">
+                          Time:
+                        </span>{' '}
+                        {timeText}
+                        <br />
+                        <span className="text-slate-600 text-xs uppercase tracking-wider">
+                          Status:
+                        </span>{' '}
+                        <b className="text-slate-900">{statusName}</b>
+                      </div>
+                    </Popup>
+                  </Marker>
+                );
+              })}
+            </>
+          )}
+        </MapContainer>
+
+        {tileError && (
+          <div
+            role="status"
+            className="bg-amber-50/95 text-amber-900 border border-amber-300 rounded-lg px-3 py-1.5 shadow-sm text-xs font-semibold absolute top-3 right-3 z-[400]"
+          >
+            Map tiles unavailable — markers &amp; route active
+          </div>
+        )}
+
+        {/* Compact Map Marker Legend */}
+        <div className="hidden sm:flex flex-wrap items-center gap-3 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg px-3 py-1.5 shadow-sm text-[11px] font-medium text-slate-700 absolute bottom-3 left-3 z-[400]">
+          <span className="inline-flex items-center gap-1">
+            <span className="w-3.5 h-3.5 rounded-full bg-green-600 text-white text-[9px] font-bold inline-flex items-center justify-center">
+              S
+            </span>
+            Start
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-green-500 inline-block" />
+            On
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
+            Off
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" />
+            Low Fuel
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-yellow-400 border border-slate-800 inline-block" />
+            Latest
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -90,7 +90,7 @@ export function parseStatement(data) {
        // [Empty, S No, Value Date, Txn Date, Cheque, Remarks, Withdrawal, Deposit, Balance]
        // Skip footer legend rows — they have no valid date in col[2]
        const rawDate = getStr(row[2]);
-       if (!rawDate || !/^\d{2}[\/\-]\d{2}[\/\-]\d{4}$/.test(rawDate)) continue;
+       if (!rawDate || !/^\d{2}[/-]\d{2}[/-]\d{4}$/.test(rawDate)) continue;
        dateStr = rawDate;
        desc = getStr(row[5]);
        if (!desc) continue;

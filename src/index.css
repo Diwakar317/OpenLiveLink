@@ -1,14 +1,19 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
 body {
-  font-family: 'Outfit', sans-serif;
+  font-family: var(--font-sans);
   background-color: #f8fafc;
   color: #0f172a;
 }
 
-/* Custom scrollbar for a premium feel */
+/* Custom scrollbar for a subtle UI polish */
 ::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: #f1f5f9;
@@ -21,11 +26,42 @@ body {
   background: #94a3b8;
 }
 
-/* Remove browser tap/focus outline boxes on Recharts SVG charts (mobile touch) */
+/* Suppress tap highlights on Recharts while preserving keyboard :focus-visible outlines */
 .recharts-wrapper,
 .recharts-wrapper *,
 .recharts-surface,
 .recharts-surface * {
-  outline: none !important;
   -webkit-tap-highlight-color: transparent;
+}
+
+.recharts-wrapper *:focus:not(:focus-visible),
+.recharts-surface *:focus:not(:focus-visible) {
+  outline: none !important;
+}
+
+.recharts-wrapper *:focus-visible,
+.recharts-surface *:focus-visible {
+  outline: 2px solid #eab308;
+  outline-offset: 2px;
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-enter {
+  animation: modalEnter 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-enter {
+    animation: none;
+  }
 }

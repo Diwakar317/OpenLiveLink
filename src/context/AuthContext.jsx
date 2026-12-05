@@ -1,7 +1,6 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
-
-const AuthContext = createContext({});
+import { AuthContext } from './useAuth';
 
 export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null);
@@ -30,11 +29,21 @@ export const AuthProvider = ({ children }) => {
 
   return (
     <AuthContext.Provider value={{ session, user, signOut, loading }}>
-      {!loading && children}
+      {loading ? (
+        <div
+          className="min-h-dvh bg-slate-50 flex flex-col items-center justify-center gap-3 p-4"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="text-2xl font-black tracking-tight text-slate-900">
+            OpenLiveLink<span className="text-yellow-500">.</span>
+          </span>
+          <div className="w-6 h-6 rounded-full border-2 border-slate-300 border-t-yellow-500 animate-spin" />
+          <span className="text-xs font-medium text-slate-600">Checking session...</span>
+        </div>
+      ) : (
+        children
+      )}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  return useContext(AuthContext);
 };

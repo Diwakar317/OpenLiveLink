@@ -38,7 +38,7 @@ export default async function handler(req, res) {
      
      let aliases = {};
      if (data && data.remarks) {
-        try { aliases = JSON.parse(data.remarks); } catch(e) {}
+        try { aliases = JSON.parse(data.remarks); } catch { /* ignore malformed JSON */ }
      }
      return res.status(200).json({ aliases });
   }
