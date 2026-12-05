@@ -98,47 +98,49 @@ export function TimelineDatePicker({
             disabled={!prevDate}
             aria-label="Previous recorded date"
             title="Previous recorded date"
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
             <ChevronLeft className="w-4 h-4" aria-hidden="true" />
           </button>
         )}
-        <DatePicker
-          open={isOpen}
-          outsideClickIgnoreClass="timeline-dp-trigger"
-          onClickOutside={(e) => {
-            const triggerEl = document.getElementById(id);
-            if (triggerEl && e?.target && triggerEl.contains(e.target)) return;
-            setIsOpen(false);
-          }}
-          onInputClick={() => {
-            if (wasOpenOnMouseDownRef.current) {
-              wasOpenOnMouseDownRef.current = false;
+        <div className="shrink-0 w-36 leading-none">
+          <DatePicker
+            open={isOpen}
+            outsideClickIgnoreClass="timeline-dp-trigger"
+            onClickOutside={(e) => {
+              const triggerEl = document.getElementById(id);
+              if (triggerEl && e?.target && triggerEl.contains(e.target)) return;
               setIsOpen(false);
-              return;
+            }}
+            onInputClick={() => {
+              if (wasOpenOnMouseDownRef.current) {
+                wasOpenOnMouseDownRef.current = false;
+                setIsOpen(false);
+                return;
+              }
+              setIsOpen((prev) => !prev);
+            }}
+            selected={selected}
+            onChange={(d) => {
+              if (d) onChange(d);
+              setIsOpen(false);
+            }}
+            includeDates={availableDates.length > 0 ? availableDates : undefined}
+            dateFormat="yyyy-MM-dd"
+            popperPlacement={popperPlacement}
+            customInput={
+              <DatePickerTrigger
+                id={id}
+                isOpen={isOpen}
+                onMouseDownCapture={() => {
+                  wasOpenOnMouseDownRef.current = isOpen;
+                }}
+                ariaLabel={`${label}: ${currentYMD}. Open calendar selector`}
+                className="w-36"
+              />
             }
-            setIsOpen((prev) => !prev);
-          }}
-          selected={selected}
-          onChange={(d) => {
-            if (d) onChange(d);
-            setIsOpen(false);
-          }}
-          includeDates={availableDates.length > 0 ? availableDates : undefined}
-          dateFormat="yyyy-MM-dd"
-          popperPlacement={popperPlacement}
-          customInput={
-            <DatePickerTrigger
-              id={id}
-              isOpen={isOpen}
-              onMouseDownCapture={() => {
-                wasOpenOnMouseDownRef.current = isOpen;
-              }}
-              ariaLabel={`${label}: ${currentYMD}. Open calendar selector`}
-              className="w-36"
-            />
-          }
-        />
+          />
+        </div>
         {sortedAscending.length > 0 && (
           <button
             type="button"
@@ -146,7 +148,7 @@ export function TimelineDatePicker({
             disabled={!nextDate}
             aria-label="Next recorded date"
             title="Next recorded date"
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
             <ChevronRight className="w-4 h-4" aria-hidden="true" />
           </button>
