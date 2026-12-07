@@ -7,6 +7,7 @@ import 'leaflet-polylinedecorator';
 import '../index.css';
 import { TimelineDatePicker } from './ui/TimelineDatePicker';
 import { StatusFeedback } from './ui/StatusFeedback';
+import { fetchAllPaginated, getCachedValue, setCachedValue } from '../utils/queryCache';
 
 function getDisplayStatus(loc) {
   const base = (loc.status || '').split('#')[0] || loc.status || '';
@@ -227,6 +228,7 @@ function FleetDashboard() {
   const [mobilePane, setMobilePane] = useState('split'); // 'split' | 'map' | 'timeline'
   const markerRefs = useRef({});
   const tableContainerRef = useRef(null);
+  const requestSeqRef = useRef(0);
   const positions = useMemo(
     () => locations.map((loc) => [loc.latitude, loc.longitude]),
     [locations]
@@ -238,20 +240,43 @@ function FleetDashboard() {
   }, [availableDates]);
 
   useEffect(() => {
+    let cancelled = false;
+    const cached = getCachedValue('fleet_active_dates');
+    if (cached) {
+      setAvailableDates(cached);
+      return undefined;
+    }
+
     const fetchAvailableDates = async () => {
-      const { data } = await supabase.from('active_dates').select('active_date');
-      if (data) {
+      try {
+        const data = await fetchAllPaginated((from, to) =>
+          supabase
+            .from('active_dates')
+            .select('active_date')
+            .order('active_date', { ascending: true })
+            .range(from, to)
+        );
+        if (cancelled) return;
         const dateObjects = data.map((row) => {
           const [year, month, day] = row.active_date.split('-');
           return new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
         });
+        setCachedValue('fleet_active_dates', dateObjects);
         setAvailableDates(dateObjects);
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Error fetching active dates:', err);
+        }
       }
     };
     fetchAvailableDates();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fetchDataForDate = useCallback(async (selectedDate) => {
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
 
@@ -270,6 +295,8 @@ function FleetDashboard() {
       .gte('timestamp', startOfDay)
       .lte('timestamp', endOfDay)
       .order('timestamp', { ascending: true });
+
+    if (reqId !== requestSeqRef.current) return;
 
     if (fetchError) {
       console.error('Error fetching data:', fetchError);

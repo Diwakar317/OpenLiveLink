@@ -3,6 +3,7 @@ import { supabase } from '../supabaseClient';
 import { ChevronLeft, ChevronRight, Fuel, Clock } from 'lucide-react';
 import { PageHeader } from './ui/PageHeader';
 import { StatusFeedback } from './ui/StatusFeedback';
+import { getCachedValue, setCachedValue } from '../utils/queryCache';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -42,15 +43,29 @@ function DataInsights() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const detailCardRef = useRef(null);
+  const requestSeqRef = useRef(0);
 
   // Fetch oldest date (1 row) to populate available months in the dropdown
   useEffect(() => {
+    let cancelled = false;
+    const cachedMonths = getCachedValue('insights_available_months');
+    if (cachedMonths) {
+      setAvailableMonths(cachedMonths);
+      return undefined;
+    }
+
     const fetchMonthRange = async () => {
-      const { data } = await supabase
+      const { data, error: rangeErr } = await supabase
         .from('machine_daily_insights')
         .select('date')
         .order('date', { ascending: true })
         .limit(1);
+
+      if (cancelled) return;
+      if (rangeErr) {
+        console.error('Error fetching insight date range:', rangeErr.message);
+        return;
+      }
 
       const cur = new Date();
       const curY = cur.getFullYear();
@@ -81,13 +96,20 @@ function DataInsights() {
           m--;
         }
       }
-      if (list.length > 0) setAvailableMonths(list);
+      if (list.length > 0) {
+        setCachedValue('insights_available_months', list);
+        setAvailableMonths(list);
+      }
     };
 
     fetchMonthRange();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fetchMonthInsights = useCallback(async () => {
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     setSelectedDate(null);
@@ -101,6 +123,8 @@ function DataInsights() {
       .gte('date', startStr)
       .lte('date', endStr)
       .order('date', { ascending: true });
+
+    if (reqId !== requestSeqRef.current) return;
 
     if (fetchError) {
       console.error('Error fetching insights:', fetchError.message);

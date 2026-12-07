@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { AuthContext } from './useAuth';
+import { clearSessionCaches } from '../utils/queryCache';
 
 export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null);
@@ -9,14 +10,23 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        setSession(session);
+        setUser(session?.user ?? null);
+      })
+      .catch(() => {
+        setSession(null);
+        setUser(null);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
 
     // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) clearSessionCaches();
       setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
@@ -25,7 +35,10 @@ export const AuthProvider = ({ children }) => {
     return () => subscription.unsubscribe();
   }, []);
 
-  const signOut = () => supabase.auth.signOut();
+  const signOut = () => {
+    clearSessionCaches();
+    return supabase.auth.signOut();
+  };
 
   return (
     <AuthContext.Provider value={{ session, user, signOut, loading }}>

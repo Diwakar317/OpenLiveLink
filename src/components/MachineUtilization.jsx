@@ -15,6 +15,7 @@ import { PageHeader } from './ui/PageHeader';
 import { StatCard } from './ui/StatCard';
 import { StatusFeedback } from './ui/StatusFeedback';
 import { TimelineDatePicker } from './ui/TimelineDatePicker';
+import { fetchAllPaginated, getCachedValue, setCachedValue } from '../utils/queryCache';
 
 function formatMinutes(totalMins) {
   const hrs = Math.floor(totalMins / 60);
@@ -231,6 +232,7 @@ function MachineUtilization() {
   const [record, setRecord] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const requestSeqRef = useRef(0);
 
   const latestAvailableDate = useMemo(() => {
     if (availableDates.length === 0) return null;
@@ -238,24 +240,43 @@ function MachineUtilization() {
   }, [availableDates]);
 
   useEffect(() => {
-    const fetchAvailableDates = async () => {
-      const { data } = await supabase
-        .from('machine_utilization')
-        .select('date')
-        .order('date', { ascending: false });
+    let cancelled = false;
+    const cached = getCachedValue('utilization_dates');
+    if (cached) {
+      setAvailableDates(cached);
+      return undefined;
+    }
 
-      if (data) {
+    const fetchAvailableDates = async () => {
+      try {
+        const data = await fetchAllPaginated((from, to) =>
+          supabase
+            .from('machine_utilization')
+            .select('date')
+            .order('date', { ascending: false })
+            .range(from, to)
+        );
+        if (cancelled) return;
         const parsed = data.map((row) => {
           const [y, m, d] = row.date.split('-').map(Number);
           return new Date(y, m - 1, d);
         });
+        setCachedValue('utilization_dates', parsed);
         setAvailableDates(parsed);
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Error fetching utilization dates:', err);
+        }
       }
     };
     fetchAvailableDates();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fetchUtilizationForDate = useCallback(async (selectedDate) => {
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     const y = selectedDate.getFullYear();
@@ -268,6 +289,8 @@ function MachineUtilization() {
       .select('*')
       .eq('date', dateString)
       .maybeSingle();
+
+    if (reqId !== requestSeqRef.current) return;
 
     if (fetchError) {
       console.error('Error fetching utilization:', fetchError.message);

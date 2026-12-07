@@ -12,11 +12,47 @@ import {
 import { PageHeader } from './ui/PageHeader';
 import { StatCard } from './ui/StatCard';
 import { StatusFeedback } from './ui/StatusFeedback';
+import { deleteCachedValue, getCachedValue, setCachedValue } from '../utils/queryCache';
+
+function buildBillingCycleRange(oldestCycle) {
+  const istString = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+  const istDate = new Date(istString);
+
+  let year = istDate.getFullYear();
+  let month = istDate.getMonth();
+  if (istDate.getDate() < 24) {
+    month -= 1;
+    if (month < 0) {
+      month = 11;
+      year -= 1;
+    }
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const formatCycle = (y, m) => {
+    const endY = m === 11 ? y + 1 : y;
+    const endM = m === 11 ? 0 : m + 1;
+    return `${y}-${pad(m + 1)}-24_to_${endY}-${pad(endM + 1)}-23`;
+  };
+
+  const cycles = [];
+  for (let i = 0; i < 120; i++) {
+    const cycleStr = formatCycle(year, month);
+    cycles.push(cycleStr);
+    if (oldestCycle && cycleStr === oldestCycle) break;
+    if (!oldestCycle && i === 0) break;
+    month -= 1;
+    if (month < 0) {
+      month = 11;
+      year -= 1;
+    }
+  }
+  return cycles;
+}
 
 function WifiDashboard() {
   const [billingCycles, setBillingCycles] = useState([]);
   const [selectedCycle, setSelectedCycle] = useState('');
-  const cycleCacheRef = useRef({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -24,6 +60,7 @@ function WifiDashboard() {
   const [chartData, setChartData] = useState([]);
   const [activeDay, setActiveDay] = useState(null);
   const chartScrollRef = useRef(null);
+  const requestSeqRef = useRef(0);
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -36,52 +73,19 @@ function WifiDashboard() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Generate candidate billing cycles and keep only those with available data
+  // Generate billing cycles dynamically from oldest available record up to current cycle
   useEffect(() => {
-    const generateBillingCycles = (numCycles = 12) => {
-      const cycles = [];
-      const istString = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
-      const istDate = new Date(istString);
-
-      let year = istDate.getFullYear();
-      let month = istDate.getMonth();
-      const day = istDate.getDate();
-
-      if (day < 24) {
-        month -= 1;
-        if (month < 0) {
-          month = 11;
-          year -= 1;
-        }
-      }
-
-      for (let i = 0; i < numCycles; i++) {
-        let startY = year;
-        let startM = month - i;
-        while (startM < 0) {
-          startM += 12;
-          startY -= 1;
-        }
-
-        let endY = startY;
-        let endM = startM + 1;
-        if (endM > 11) {
-          endM = 0;
-          endY += 1;
-        }
-
-        const pad = (n) => String(n).padStart(2, '0');
-        const startStr = `${startY}-${pad(startM + 1)}-24`;
-        const endStr = `${endY}-${pad(endM + 1)}-23`;
-        cycles.push(`${startStr}_to_${endStr}`);
-      }
-      return cycles;
-    };
+    let cancelled = false;
+    const cachedCycles = getCachedValue('wifi_billing_cycles');
+    if (cachedCycles && cachedCycles.length > 0) {
+      setBillingCycles(cachedCycles);
+      setSelectedCycle(cachedCycles[0]);
+      return undefined;
+    }
 
     const loadAvailableCycles = async () => {
       setLoading(true);
       setError(null);
-      const candidates = generateBillingCycles(24);
 
       const { data: oldestRows, error: oldestErr } = await supabase
         .from('airtel_usage')
@@ -89,30 +93,43 @@ function WifiDashboard() {
         .order('timestamp', { ascending: true })
         .limit(1);
 
-      let available = [candidates[0]];
-      const oldestCycle = !oldestErr && oldestRows?.[0]?.billing_cycle;
-      if (oldestCycle) {
-        const idx = candidates.indexOf(oldestCycle);
-        available = idx >= 0 ? candidates.slice(0, idx + 1) : [candidates[0]];
+      if (cancelled) return;
+
+      if (oldestErr) {
+        console.error('Error fetching billing cycle range:', oldestErr);
+        const fallback = buildBillingCycleRange(null);
+        setBillingCycles(fallback);
+        setSelectedCycle(fallback[0]);
+        return;
       }
 
+      const oldestCycle = oldestRows?.[0]?.billing_cycle || null;
+      const available = buildBillingCycleRange(oldestCycle);
+      setCachedValue('wifi_billing_cycles', available);
       setBillingCycles(available);
       setSelectedCycle(available[0]);
     };
 
     loadAvailableCycles();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fetchCycleData = useCallback(async (cycle, forceRefresh = false) => {
     if (!cycle) return;
+    const reqId = ++requestSeqRef.current;
+    const cacheKey = `wifi_cycle:${cycle}`;
     setError(null);
 
-    let data = !forceRefresh ? cycleCacheRef.current[cycle] : null;
+    if (forceRefresh) deleteCachedValue(cacheKey);
+    let data = !forceRefresh ? getCachedValue(cacheKey) : null;
     if (!data) {
       setLoading(true);
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_wifi_usage_analytics', {
         cycle,
       });
+      if (reqId !== requestSeqRef.current) return;
       if (rpcError || !rpcData) {
         console.error('Error fetching data for cycle:', rpcError);
         setError('Could not load Wi-Fi usage analytics for this billing cycle.');
@@ -120,8 +137,10 @@ function WifiDashboard() {
         return;
       }
       data = rpcData;
-      cycleCacheRef.current[cycle] = rpcData;
+      setCachedValue(cacheKey, rpcData);
     }
+
+    if (reqId !== requestSeqRef.current) return;
 
     setTotals({
       download: data.totalDownload || 0,

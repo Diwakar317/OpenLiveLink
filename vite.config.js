@@ -8,42 +8,72 @@ import path from 'path';
 const vercelApiPlugin = () => ({
   name: 'vercel-api-server',
   configureServer(server) {
-    server.middlewares.use(async (req, res, next) => {
-      if (req.url.startsWith('/api/')) {
-        try {
-          const urlObj = new URL(req.url, 'http://localhost');
-          const apiPath = path.join(process.cwd(), urlObj.pathname + '.js');
-          
-          if (fs.existsSync(apiPath)) {
-            let body = '';
-            req.on('data', chunk => { body += chunk.toString(); });
-            req.on('end', async () => {
-              try { req.body = body ? JSON.parse(body) : {}; } catch { req.body = {}; }
-              req.query = Object.fromEntries(urlObj.searchParams);
-              
-              res.status = (code) => { res.statusCode = code; return res; };
-              res.json = (data) => {
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(data));
-              };
-              
-              const env = loadEnv('development', process.cwd(), '');
-              Object.assign(process.env, env);
-              
-              const moduleUrl = `file://${apiPath.replace(/\\/g, '/')}?update=${Date.now()}`;
-              const apiModule = await import(moduleUrl);
-              await apiModule.default(req, res);
-            });
-            return;
-          }
-        } catch (err) {
-          console.error('API Error:', err);
-          res.statusCode = 500;
-          res.end(JSON.stringify({ error: err.message }));
+    const env = loadEnv('development', process.cwd(), '');
+    Object.assign(process.env, env);
+
+    const apiRoot = path.resolve(process.cwd(), 'api');
+
+    server.middlewares.use((req, res, next) => {
+      if (!req.url || !req.url.startsWith('/api/')) {
+        next();
+        return;
+      }
+
+      try {
+        const urlObj = new URL(req.url, 'http://localhost');
+        const relativeApiPath = urlObj.pathname.replace(/^\/api\/?/, '');
+        const apiPath = path.resolve(apiRoot, `${relativeApiPath}.js`);
+
+        if (!apiPath.startsWith(apiRoot + path.sep) || !fs.existsSync(apiPath)) {
+          next();
           return;
         }
+
+        let body = '';
+        req.on('data', (chunk) => { body += chunk.toString(); });
+        req.on('end', async () => {
+          try {
+            if (body) {
+              try {
+                req.body = JSON.parse(body);
+              } catch {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify({ error: 'Invalid JSON request body' }));
+                return;
+              }
+            } else {
+              req.body = {};
+            }
+
+            req.query = Object.fromEntries(urlObj.searchParams);
+
+            res.status = (code) => { res.statusCode = code; return res; };
+            res.json = (data) => {
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify(data));
+            };
+
+            const moduleUrl = `file://${apiPath.replace(/\\/g, '/')}?update=${Date.now()}`;
+            const apiModule = await import(moduleUrl);
+            await apiModule.default(req, res);
+          } catch (err) {
+            console.error('API Error:', err);
+            if (!res.writableEnded) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: err.message }));
+            }
+          }
+        });
+      } catch (err) {
+        console.error('API Error:', err);
+        if (!res.writableEnded) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: err.message }));
+        }
       }
-      next();
     });
   }
 });

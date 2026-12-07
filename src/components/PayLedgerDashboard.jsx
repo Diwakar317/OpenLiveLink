@@ -18,6 +18,7 @@ import { LedgerToolbar } from './ledger/LedgerToolbar';
 import { PayeeList } from './ledger/PayeeList';
 import { PayeeDetailModal } from './ledger/PayeeDetailModal';
 import { formatCurrency } from '../utils/ledgerFormatters';
+import { fetchAllPaginated, parseJsonResponse } from '../utils/queryCache';
 
 export default function PayLedgerDashboard() {
   const [loading, setLoading] = useState(true);
@@ -41,15 +42,19 @@ export default function PayLedgerDashboard() {
 
   const fileInputRef = useRef(null);
   const tableTopRef = useRef(null);
+  const fetchSeqRef = useRef(0);
 
   const authFetch = async (url, options = {}) => {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;
+    if (!token) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
     return fetch(url, {
       ...options,
       headers: {
         ...options.headers,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Authorization: `Bearer ${token}`,
       },
     });
   };
@@ -89,29 +94,41 @@ export default function PayLedgerDashboard() {
   }, [filterType, sortConfig, pageSize, appliedStartDate, appliedEndDate]);
 
   const fetchData = useCallback(async () => {
+    const requestId = ++fetchSeqRef.current;
     setLoading(true);
     setFetchError(null);
     try {
-      const { data, error } = await supabase
-        .from('payments')
-        .select('*')
-        .eq('profile_id', 'Shri Vindvashini')
-        .order('date', { ascending: false });
-      if (error) throw error;
+      const [allPayments, aliasRes] = await Promise.all([
+        fetchAllPaginated((from, to) =>
+          supabase
+            .from('payments')
+            .select('*')
+            .eq('profile_id', 'Shri Vindvashini')
+            .order('date', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+        authFetch('/api/aliases'),
+      ]);
 
-      const aliasRes = await authFetch('/api/aliases');
-      let aliasDict = {};
-      if (aliasRes.ok) {
-        const ad = await aliasRes.json();
-        aliasDict = ad.aliases || {};
+      if (!aliasRes.ok) {
+        const aliasErr = await parseJsonResponse(aliasRes);
+        throw new Error(aliasErr?.error || aliasErr?.message || 'Failed to load payee aliases');
       }
-      setAliases(aliasDict);
-      setPayments(data || []);
+
+      const ad = await parseJsonResponse(aliasRes);
+      if (requestId !== fetchSeqRef.current) return;
+
+      setAliases(ad?.aliases || {});
+      setPayments(allPayments);
     } catch (err) {
+      if (requestId !== fetchSeqRef.current) return;
       console.error('Fetch error:', err);
-      setFetchError('Could not load payee ledger data.');
+      setFetchError(err.message || 'Could not load payee ledger data.');
     } finally {
-      setLoading(false);
+      if (requestId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -287,25 +304,36 @@ export default function PayLedgerDashboard() {
           return;
         }
 
-        const res = await authFetch('/api/payments', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ transactions: parsedTxns }),
-        });
+        // Deduplicate by source_hash within the upload batch and chunk large uploads
+        const dedupedByHash = new Map();
+        for (const txn of parsedTxns) {
+          if (txn?.source_hash) dedupedByHash.set(txn.source_hash, txn);
+        }
+        const uniqueTxns = Array.from(dedupedByHash.values());
 
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.error || 'Upload failed');
+        const CHUNK_SIZE = 250;
+        for (let i = 0; i < uniqueTxns.length; i += CHUNK_SIZE) {
+          const chunk = uniqueTxns.slice(i, i + CHUNK_SIZE);
+          const res = await authFetch('/api/payments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ transactions: chunk }),
+          });
+
+          if (!res.ok) {
+            const err = await parseJsonResponse(res);
+            throw new Error(err?.error || err?.message || `Upload failed (${res.status})`);
+          }
         }
 
         const detectedProfile = parsedTxns[0].profile_id;
         if (detectedProfile !== 'Shri Vindvashini') {
           showAlert(
-            `Synced ${parsedTxns.length} transactions, though the uploaded statement profile (${detectedProfile || 'Unknown'}) differs from Shri Vindvashini. Please confirm this file is intentional.`,
+            `Synced ${uniqueTxns.length} transactions, though the uploaded statement profile (${detectedProfile || 'Unknown'}) differs from Shri Vindvashini. Please confirm this file is intentional.`,
             'Upload Complete (Profile Warning)'
           );
         } else {
-          showAlert(`Successfully synced ${parsedTxns.length} transactions!`, 'Upload Complete');
+          showAlert(`Successfully synced ${uniqueTxns.length} transactions!`, 'Upload Complete');
         }
         fetchData();
       } catch (err) {
