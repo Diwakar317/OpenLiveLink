@@ -4,7 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 import { authenticateRequest, getAdminSupabase, getSupabaseEnv } from '../lib/supabaseServer.js';
 import {
   isFutureRtnPrd,
+  isValidGstin,
   mergeSetCookies,
+  normalizeGstin,
   normalizeInvoiceRecord,
   normalizeSupplierRecord,
   parseRtnPrd,
@@ -362,7 +364,8 @@ async function fetchSuppliersInvoicesBatched(rtnPrd, suppliers, initialJar) {
 }
 
 async function handleSync(req, res) {
-  const { sessionToken, rtnPrds } = req.body || {};
+  const { sessionToken, rtnPrds, expectedGstin: rawExpectedGstin } = req.body || {};
+  const expectedGstin = rawExpectedGstin ? normalizeGstin(rawExpectedGstin) : null;
 
   if (!Array.isArray(rtnPrds) || rtnPrds.length === 0 || rtnPrds.length > 12) {
     return res.status(400).json({ error: 'Provide between 1 and 12 return periods (MMYYYY).' });
@@ -396,11 +399,16 @@ async function handleSync(req, res) {
     );
     jar = formRes.jar;
 
-    const taxpayerGstin = String(formRes.data?.data?.gstin || '').trim();
+    const taxpayerGstin = normalizeGstin(formRes.data?.data?.gstin);
     if (!taxpayerGstin) {
       throw new Error(
         `Could not read taxpayer GSTIN for ${rtnPrd}. Your GST session may have expired — please log in again.`
       );
+    }
+    if (expectedGstin && taxpayerGstin !== expectedGstin) {
+      return res.status(400).json({
+        error: `Logged-in GST account (${taxpayerGstin}) does not match selected business profile (${expectedGstin}). Please log in with that business's GST credentials.`,
+      });
     }
 
     const fy = String(formRes.data?.data?.fy || parsedPrd.fy).trim();
@@ -529,9 +537,154 @@ async function handleSync(req, res) {
   });
 }
 
+async function fetchProfilesList(supabase) {
+  const { data, error } = await supabase
+    .from('gst_profiles')
+    .select('*')
+    .order('is_default', { ascending: false })
+    .order('business_name', { ascending: true });
+
+  if (error) {
+    if (error.code === '42P01' || /gst_profiles/i.test(error.message || '')) {
+      throw new Error(
+        'Table gst_profiles does not exist yet. Please run the updated database/gstr2a_schema.sql in Supabase SQL Editor.'
+      );
+    }
+    throw error;
+  }
+  return data || [];
+}
+
+async function handleGetProfiles(req, res) {
+  const supabase = getDbClient(req);
+  let profiles = await fetchProfilesList(supabase);
+
+  // Auto-seed profiles from any previously synced taxpayer_gstin if gst_profiles is empty
+  if (profiles.length === 0) {
+    const { data: periodRows, error: perErr } = await supabase
+      .from('gst_gstr2a_periods')
+      .select('taxpayer_gstin')
+      .order('synced_at', { ascending: false });
+
+    if (!perErr && periodRows && periodRows.length > 0) {
+      const uniqueGstins = Array.from(
+        new Set(periodRows.map((r) => normalizeGstin(r.taxpayer_gstin)).filter(Boolean))
+      );
+      if (uniqueGstins.length > 0) {
+        const seeds = uniqueGstins.map((gstin, idx) => ({
+          business_name: uniqueGstins.length === 1 ? 'Primary Business' : `Business ${idx + 1}`,
+          gstin,
+          gst_username: '',
+          is_default: idx === 0,
+        }));
+        const { error: seedErr } = await supabase
+          .from('gst_profiles')
+          .upsert(seeds, { onConflict: 'gstin' });
+        if (!seedErr) {
+          profiles = await fetchProfilesList(supabase);
+        }
+      }
+    }
+  }
+
+  return res.status(200).json({ profiles });
+}
+
+async function handleSaveProfile(req, res) {
+  const { id, businessName, gstin: rawGstin, gstUsername, isDefault } = req.body || {};
+  const cleanName = String(businessName || '').trim();
+  const cleanGstin = normalizeGstin(rawGstin);
+  const cleanUsername = String(gstUsername || '').trim();
+
+  if (!cleanName) {
+    return res.status(400).json({ error: 'Business Name is required.' });
+  }
+  if (!isValidGstin(cleanGstin)) {
+    return res.status(400).json({ error: 'Enter a valid 15-character GSTIN (e.g. 09ACEFS9894G3ZA).' });
+  }
+
+  const supabase = getDbClient(req);
+  const existing = await fetchProfilesList(supabase);
+  const shouldBeDefault = Boolean(isDefault) || existing.length === 0;
+
+  if (shouldBeDefault) {
+    const { error: resetErr } = await supabase
+      .from('gst_profiles')
+      .update({ is_default: false })
+      .neq('gstin', cleanGstin);
+    if (resetErr) throw resetErr;
+  }
+
+  const nowIso = new Date().toISOString();
+  let savedProfile;
+
+  if (id) {
+    const { data, error } = await supabase
+      .from('gst_profiles')
+      .update({
+        business_name: cleanName,
+        gstin: cleanGstin,
+        gst_username: cleanUsername,
+        is_default: shouldBeDefault,
+        updated_at: nowIso,
+      })
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    savedProfile = data;
+  } else {
+    const { data, error } = await supabase
+      .from('gst_profiles')
+      .upsert(
+        {
+          business_name: cleanName,
+          gstin: cleanGstin,
+          gst_username: cleanUsername,
+          is_default: shouldBeDefault,
+          updated_at: nowIso,
+        },
+        { onConflict: 'gstin' }
+      )
+      .select()
+      .single();
+    if (error) throw error;
+    savedProfile = data;
+  }
+
+  const profiles = await fetchProfilesList(supabase);
+  return res.status(200).json({ profile: savedProfile, profiles });
+}
+
+async function handleDeleteProfile(req, res) {
+  const { id } = req.body || {};
+  if (!id) {
+    return res.status(400).json({ error: 'Profile id is required.' });
+  }
+  const supabase = getDbClient(req);
+  const { error } = await supabase.from('gst_profiles').delete().eq('id', id);
+  if (error) throw error;
+
+  let profiles = await fetchProfilesList(supabase);
+  if (profiles.length > 0 && !profiles.some((p) => p.is_default)) {
+    const { error: defErr } = await supabase
+      .from('gst_profiles')
+      .update({ is_default: true })
+      .eq('id', profiles[0].id);
+    if (!defErr) {
+      profiles = await fetchProfilesList(supabase);
+    }
+  }
+
+  return res.status(200).json({ profiles });
+}
+
 async function handleGetPeriods(req, res) {
   const supabase = getDbClient(req);
   const fy = req.query?.fy ? String(req.query.fy).trim() : null;
+  const taxpayerGstin = req.query?.taxpayer_gstin
+    ? normalizeGstin(req.query.taxpayer_gstin)
+    : null;
 
   let query = supabase
     .from('gst_gstr2a_periods')
@@ -540,6 +693,9 @@ async function handleGetPeriods(req, res) {
 
   if (fy) {
     query = query.eq('fy', fy);
+  }
+  if (taxpayerGstin) {
+    query = query.eq('taxpayer_gstin', taxpayerGstin);
   }
 
   const { data, error } = await query;
@@ -550,21 +706,29 @@ async function handleGetPeriods(req, res) {
 
 async function handleGetSuppliers(req, res) {
   const rtnPrd = String(req.query?.rtn_prd || '').trim();
+  const requestedGstin = req.query?.taxpayer_gstin
+    ? normalizeGstin(req.query.taxpayer_gstin)
+    : null;
   if (!rtnPrd || !parseRtnPrd(rtnPrd)) {
     return res.status(400).json({ error: 'Valid rtn_prd (MMYYYY) query parameter is required.' });
   }
 
   const supabase = getDbClient(req);
-  const { data: periodRows, error: periodErr } = await supabase
+  let periodQuery = supabase
     .from('gst_gstr2a_periods')
     .select('*')
     .eq('rtn_prd', rtnPrd)
     .order('synced_at', { ascending: false })
     .limit(1);
+  if (requestedGstin) {
+    periodQuery = periodQuery.eq('taxpayer_gstin', requestedGstin);
+  }
+
+  const { data: periodRows, error: periodErr } = await periodQuery;
   if (periodErr) throw periodErr;
 
   const period = periodRows?.[0] || null;
-  const gstinFilter = period?.taxpayer_gstin || null;
+  const gstinFilter = requestedGstin || period?.taxpayer_gstin || null;
 
   const [supplierRows, invoiceRows] = await Promise.all([
     fetchAllRows((from, to) => {
@@ -646,6 +810,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       if (action === 'captcha') return await handleCaptcha(res);
+      if (action === 'profiles') return await handleGetProfiles(req, res);
       if (action === 'periods') return await handleGetPeriods(req, res);
       if (action === 'suppliers') return await handleGetSuppliers(req, res);
       if (action === 'invoices') return await handleGetInvoices(req, res);
@@ -654,6 +819,8 @@ export default async function handler(req, res) {
 
     if (action === 'login') return await handleLogin(req, res);
     if (action === 'sync') return await handleSync(req, res);
+    if (action === 'save_profile') return await handleSaveProfile(req, res);
+    if (action === 'delete_profile') return await handleDeleteProfile(req, res);
     return res.status(400).json({ error: 'Unknown POST action' });
   } catch (err) {
     console.error('GST API Error:', err);

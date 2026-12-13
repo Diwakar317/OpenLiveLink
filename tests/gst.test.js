@@ -7,7 +7,9 @@ import {
   getFinancialYearOptions,
   getMonthsForFy,
   isFutureRtnPrd,
+  isValidGstin,
   mergeSetCookies,
+  normalizeGstin,
   normalizeInvoiceRecord,
   normalizeSupplierRecord,
   parseGstDateMs,
@@ -183,6 +185,15 @@ test('sortInvoicesChronologically sorts DD-MM-YYYY dates across months and break
     ['28-10-2026:19', '02-11-2026:2', '02-11-2026:10', '16-11-2026:40']
   );
   assert.equal(parseGstDateMs('bad-date'), Number.MAX_SAFE_INTEGER);
+});
+
+test('normalizeGstin and isValidGstin validate 15-character GSTINs', () => {
+  assert.equal(normalizeGstin(' 09acefs9894g3za '), '09ACEFS9894G3ZA');
+  assert.equal(isValidGstin('09ACEFS9894G3ZA'), true);
+  assert.equal(isValidGstin('09BUVPK0213K1ZC'), true);
+  assert.equal(isValidGstin('09CZKPK2857E1Z3'), true);
+  assert.equal(isValidGstin('12345'), false);
+  assert.equal(isValidGstin('09ACEFS9894G3AA'), false);
 });
 
 test('gst handler enforces method whitelist and auth', async () => {

@@ -55,6 +55,14 @@ export const GST_STATE_CODES = {
   '99': 'Centre Jurisdiction',
 };
 
+export function normalizeGstin(gstin) {
+  return String(gstin || '').trim().toUpperCase();
+}
+
+export function isValidGstin(gstin) {
+  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(normalizeGstin(gstin));
+}
+
 /**
  * Format Indian Rupee amount with 2 decimal places for GST invoice values.
  */

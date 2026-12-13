@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpDown,
+  Briefcase,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -12,9 +13,12 @@ import {
   Download,
   FileSpreadsheet,
   IndianRupee,
+  Pencil,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { PageHeader } from './ui/PageHeader';
@@ -36,6 +40,8 @@ import {
   isFutureRtnPrd,
   parseRtnPrd,
 } from '../utils/gstr2aHelpers';
+
+const ACTIVE_GSTIN_STORAGE_KEY = 'openlivelink_gst_active_gstin';
 
 async function authFetch(url, options = {}) {
   const { data } = await supabase.auth.getSession();
@@ -100,6 +106,25 @@ export default function Gstr2aDashboard() {
   const [selectedFy, setSelectedFy] = useState(defaultPeriod.fy);
   const [selectedRtnPrd, setSelectedRtnPrd] = useState(defaultPeriod.rtnPrd);
 
+  // Business Profiles state
+  const [profiles, setProfiles] = useState([]);
+  const [profilesReady, setProfilesReady] = useState(false);
+  const [activeProfileGstin, setActiveProfileGstin] = useState(() => {
+    try {
+      return localStorage.getItem(ACTIVE_GSTIN_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [manageOpen, setManageOpen] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState(null);
+  const [profileNameInput, setProfileNameInput] = useState('');
+  const [profileGstinInput, setProfileGstinInput] = useState('');
+  const [profileUserInput, setProfileUserInput] = useState('');
+  const [profileDefaultInput, setProfileDefaultInput] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileFormError, setProfileFormError] = useState(null);
+
   const [periods, setPeriods] = useState([]);
   const [activePeriod, setActivePeriod] = useState(null);
   const [suppliers, setSuppliers] = useState([]);
@@ -144,6 +169,12 @@ export default function Gstr2aDashboard() {
   const [syncSuccessMsg, setSyncSuccessMsg] = useState(null);
   const [exporting, setExporting] = useState(false);
 
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.gstin === activeProfileGstin) || profiles[0] || null,
+    [profiles, activeProfileGstin]
+  );
+  const scopedGstin = activeProfile?.gstin || '';
+
   const fyMonths = useMemo(() => getMonthsForFy(selectedFy), [selectedFy]);
   const elapsedFyMonths = useMemo(
     () => fyMonths.filter((m) => !isFutureRtnPrd(m.rtnPrd)),
@@ -164,8 +195,48 @@ export default function Gstr2aDashboard() {
     [selectedRtnPrd, selectedFy]
   );
 
-  const loadPeriods = useCallback(async (fy, { bypassCache = false } = {}) => {
-    const cacheKey = `gstr2a:periods:${fy}`;
+  const applyProfilesList = useCallback((list, preferredGstin) => {
+    setProfiles(list);
+    if (list.length === 0) {
+      setActiveProfileGstin('');
+      return;
+    }
+    setActiveProfileGstin((prev) => {
+      const candidate = preferredGstin || prev;
+      const found = list.find((p) => p.gstin === candidate);
+      const chosen = found || list.find((p) => p.is_default) || list[0];
+      try {
+        localStorage.setItem(ACTIVE_GSTIN_STORAGE_KEY, chosen.gstin);
+      } catch {
+        // ignore storage restrictions
+      }
+      return chosen.gstin;
+    });
+  }, []);
+
+  const loadProfiles = useCallback(async ({ bypassCache = false, preferredGstin = '' } = {}) => {
+    const cacheKey = 'gstr2a:profiles';
+    if (!bypassCache) {
+      const cached = getCachedValue(cacheKey);
+      if (cached) {
+        applyProfilesList(cached, preferredGstin);
+        setProfilesReady(true);
+        return;
+      }
+    }
+    const res = await authFetch('/api/gst?action=profiles');
+    const data = await parseJsonResponse(res);
+    if (!res.ok) {
+      throw new Error(data?.error || data?.message || 'Failed to load GST profiles');
+    }
+    const list = data?.profiles || [];
+    setCachedValue(cacheKey, list);
+    applyProfilesList(list, preferredGstin);
+    setProfilesReady(true);
+  }, [applyProfilesList]);
+
+  const loadPeriods = useCallback(async (fy, gstin, { bypassCache = false } = {}) => {
+    const cacheKey = `gstr2a:periods:${gstin || 'all'}:${fy}`;
     if (!bypassCache) {
       const cached = getCachedValue(cacheKey);
       if (cached) {
@@ -173,7 +244,8 @@ export default function Gstr2aDashboard() {
         return;
       }
     }
-    const res = await authFetch(`/api/gst?action=periods&fy=${encodeURIComponent(fy)}`);
+    const gstinParam = gstin ? `&taxpayer_gstin=${encodeURIComponent(gstin)}` : '';
+    const res = await authFetch(`/api/gst?action=periods&fy=${encodeURIComponent(fy)}${gstinParam}`);
     const data = await parseJsonResponse(res);
     if (!res.ok) {
       throw new Error(data?.error || data?.message || 'Failed to load synced periods');
@@ -183,9 +255,9 @@ export default function Gstr2aDashboard() {
     setPeriods(rows);
   }, []);
 
-  const loadSuppliersForPeriod = useCallback(async (rtnPrd, { bypassCache = false } = {}) => {
+  const loadSuppliersForPeriod = useCallback(async (rtnPrd, gstin, { bypassCache = false } = {}) => {
     const seq = ++periodFetchSeqRef.current;
-    const cacheKey = `gstr2a:suppliers:${rtnPrd}`;
+    const cacheKey = `gstr2a:suppliers:${gstin || 'all'}:${rtnPrd}`;
     if (!bypassCache) {
       const cached = getCachedValue(cacheKey);
       if (cached) {
@@ -202,7 +274,10 @@ export default function Gstr2aDashboard() {
     setLoading(true);
     setFetchError(null);
     try {
-      const res = await authFetch(`/api/gst?action=suppliers&rtn_prd=${encodeURIComponent(rtnPrd)}`);
+      const gstinParam = gstin ? `&taxpayer_gstin=${encodeURIComponent(gstin)}` : '';
+      const res = await authFetch(
+        `/api/gst?action=suppliers&rtn_prd=${encodeURIComponent(rtnPrd)}${gstinParam}`
+      );
       const data = await parseJsonResponse(res);
       if (!res.ok) {
         throw new Error(data?.error || data?.message || 'Failed to load GSTR-2A suppliers');
@@ -238,7 +313,25 @@ export default function Gstr2aDashboard() {
     let active = true;
     (async () => {
       try {
-        await loadPeriods(selectedFy);
+        await loadProfiles();
+      } catch (err) {
+        if (active) {
+          setFetchError(err.message);
+          setProfilesReady(true);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadProfiles]);
+
+  useEffect(() => {
+    if (!profilesReady) return;
+    let active = true;
+    (async () => {
+      try {
+        await loadPeriods(selectedFy, scopedGstin);
       } catch (err) {
         if (active) setFetchError(err.message);
       }
@@ -246,19 +339,20 @@ export default function Gstr2aDashboard() {
     return () => {
       active = false;
     };
-  }, [selectedFy, loadPeriods]);
+  }, [profilesReady, selectedFy, scopedGstin, loadPeriods]);
 
   useEffect(() => {
+    if (!profilesReady) return;
     setSelectedSupplier(null);
     setInvoices([]);
     setExpandedInum(null);
-    loadSuppliersForPeriod(selectedRtnPrd);
+    loadSuppliersForPeriod(selectedRtnPrd, scopedGstin);
     activeMonthPillRef.current?.scrollIntoView({
       behavior: 'smooth',
       inline: 'nearest',
       block: 'nearest',
     });
-  }, [selectedRtnPrd, loadSuppliersForPeriod]);
+  }, [profilesReady, selectedRtnPrd, scopedGstin, loadSuppliersForPeriod]);
 
   const handleFyChange = (newFy) => {
     setSelectedFy(newFy);
@@ -271,13 +365,145 @@ export default function Gstr2aDashboard() {
     setSelectedRtnPrd(match.rtnPrd);
   };
 
+  const handleSelectProfile = (gstin) => {
+    if (gstin === activeProfileGstin) return;
+    setActiveProfileGstin(gstin);
+    try {
+      localStorage.setItem(ACTIVE_GSTIN_STORAGE_KEY, gstin);
+    } catch {
+      // ignore storage restrictions
+    }
+    // Reset any GST login session when switching business profiles
+    setGstAuthenticated(false);
+    setGstSessionToken('');
+    setCaptchaImg('');
+    setGstPassword('');
+    setGstCaptcha('');
+    const target = profiles.find((p) => p.gstin === gstin);
+    setGstUsername(target?.gst_username || '');
+  };
+
+  const resetProfileForm = () => {
+    setEditingProfileId(null);
+    setProfileNameInput('');
+    setProfileGstinInput('');
+    setProfileUserInput('');
+    setProfileDefaultInput(profiles.length === 0);
+    setProfileFormError(null);
+  };
+
+  const openManageModal = () => {
+    resetProfileForm();
+    setManageOpen(true);
+  };
+
+  const handleCloseManageModal = useCallback(() => {
+    if (!savingProfile) setManageOpen(false);
+  }, [savingProfile]);
+
+  const startEditProfile = (prof) => {
+    setEditingProfileId(prof.id);
+    setProfileNameInput(prof.business_name);
+    setProfileGstinInput(prof.gstin);
+    setProfileUserInput(prof.gst_username || '');
+    setProfileDefaultInput(Boolean(prof.is_default));
+    setProfileFormError(null);
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setProfileFormError(null);
+    try {
+      const res = await authFetch('/api/gst?action=save_profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingProfileId,
+          businessName: profileNameInput.trim(),
+          gstin: profileGstinInput.trim().toUpperCase(),
+          gstUsername: profileUserInput.trim(),
+          isDefault: profileDefaultInput,
+        }),
+      });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || 'Failed to save profile');
+      }
+      deleteCachedValue('gstr2a:profiles');
+      const list = data?.profiles || [];
+      setCachedValue('gstr2a:profiles', list);
+      applyProfilesList(list, data?.profile?.gstin || '');
+      resetProfileForm();
+    } catch (err) {
+      setProfileFormError(err.message);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSetDefaultProfile = async (prof) => {
+    setSavingProfile(true);
+    setProfileFormError(null);
+    try {
+      const res = await authFetch('/api/gst?action=save_profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: prof.id,
+          businessName: prof.business_name,
+          gstin: prof.gstin,
+          gstUsername: prof.gst_username || '',
+          isDefault: true,
+        }),
+      });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || 'Failed to update default profile');
+      }
+      const list = data?.profiles || [];
+      setCachedValue('gstr2a:profiles', list);
+      applyProfilesList(list, prof.gstin);
+    } catch (err) {
+      setProfileFormError(err.message);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleDeleteProfile = async (prof) => {
+    setSavingProfile(true);
+    setProfileFormError(null);
+    try {
+      const res = await authFetch('/api/gst?action=delete_profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: prof.id }),
+      });
+      const data = await parseJsonResponse(res);
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || 'Failed to delete profile');
+      }
+      const list = data?.profiles || [];
+      setCachedValue('gstr2a:profiles', list);
+      applyProfilesList(list, '');
+      if (editingProfileId === prof.id) {
+        resetProfileForm();
+      }
+    } catch (err) {
+      setProfileFormError(err.message);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
   const openSupplierInvoices = async (supplier) => {
     const seq = ++invoiceFetchSeqRef.current;
     setSelectedSupplier(supplier);
     setExpandedInum(null);
     setInvoicesError(null);
 
-    const cacheKey = `gstr2a:invoices:${selectedRtnPrd}:${supplier.ctin}:${activePeriod?.synced_at || ''}`;
+    const cacheKey = `gstr2a:invoices:${scopedGstin || 'all'}:${selectedRtnPrd}:${supplier.ctin}:${activePeriod?.synced_at || ''}`;
     const cached = getCachedValue(cacheKey);
     if (cached) {
       setInvoices(cached);
@@ -287,9 +513,8 @@ export default function Gstr2aDashboard() {
 
     setLoadingInvoices(true);
     try {
-      const gstinParam = activePeriod?.taxpayer_gstin
-        ? `&taxpayer_gstin=${encodeURIComponent(activePeriod.taxpayer_gstin)}`
-        : '';
+      const effGstin = scopedGstin || activePeriod?.taxpayer_gstin || '';
+      const gstinParam = effGstin ? `&taxpayer_gstin=${encodeURIComponent(effGstin)}` : '';
       const res = await authFetch(
         `/api/gst?action=invoices&rtn_prd=${encodeURIComponent(selectedRtnPrd)}&ctin=${encodeURIComponent(supplier.ctin)}${gstinParam}`
       );
@@ -407,6 +632,9 @@ export default function Gstr2aDashboard() {
     setSyncPrds(defaultSyncPrds);
     setSyncError(null);
     setSyncSuccessMsg(null);
+    if (!gstAuthenticated && activeProfile?.gst_username && !gstUsername) {
+      setGstUsername(activeProfile.gst_username);
+    }
     setSyncOpen(true);
     if (!gstAuthenticated && !captchaImg) {
       fetchCaptcha();
@@ -474,7 +702,11 @@ export default function Gstr2aDashboard() {
           const syncRes = await authFetch('/api/gst?action=sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionToken: activeSessionToken, rtnPrds: [prd] }),
+            body: JSON.stringify({
+              sessionToken: activeSessionToken,
+              rtnPrds: [prd],
+              ...(scopedGstin ? { expectedGstin: scopedGstin } : {}),
+            }),
           });
 
           const syncData = await parseJsonResponse(syncRes);
@@ -495,10 +727,12 @@ export default function Gstr2aDashboard() {
             setGstSessionToken(activeSessionToken);
           }
 
-          deleteCachedValue(`gstr2a:suppliers:${prd}`);
           for (const item of syncData?.synced || []) {
             allSynced.push(item);
-            deleteCachedValue(`gstr2a:periods:${item.fy}`);
+            deleteCachedValue(`gstr2a:suppliers:${item.taxpayerGstin}:${prd}`);
+            deleteCachedValue(`gstr2a:suppliers:all:${prd}`);
+            deleteCachedValue(`gstr2a:periods:${item.taxpayerGstin}:${item.fy}`);
+            deleteCachedValue(`gstr2a:periods:all:${item.fy}`);
           }
         }
 
@@ -509,9 +743,11 @@ export default function Gstr2aDashboard() {
         setSyncSuccessMsg(`Synced successfully! ${summaryText}`);
       } finally {
         if (allSynced.length > 0) {
+          const syncedGstin = allSynced[0]?.taxpayerGstin || scopedGstin;
           await Promise.all([
-            loadPeriods(selectedFy, { bypassCache: true }),
-            loadSuppliersForPeriod(selectedRtnPrd, { bypassCache: true }),
+            loadProfiles({ bypassCache: true, preferredGstin: syncedGstin }),
+            loadPeriods(selectedFy, syncedGstin, { bypassCache: true }),
+            loadSuppliersForPeriod(selectedRtnPrd, syncedGstin, { bypassCache: true }),
           ]);
         }
       }
@@ -564,8 +800,9 @@ export default function Gstr2aDashboard() {
         XLSX.utils.book_append_sheet(wb, invSheet, 'Supplier Invoices');
       }
 
+      const gstinPrefix = scopedGstin ? `${scopedGstin}_` : '';
       const suffix = selectedSupplier ? `_${selectedSupplier.ctin}` : '';
-      XLSX.writeFile(wb, `GSTR2A_${selectedRtnPrd}${suffix}.xlsx`);
+      XLSX.writeFile(wb, `GSTR2A_${gstinPrefix}${selectedRtnPrd}${suffix}.xlsx`);
     } finally {
       setExporting(false);
     }
@@ -577,12 +814,22 @@ export default function Gstr2aDashboard() {
         <PageHeader
           title="GSTR-2A B2B Purchases"
           subtitle={
-            activePeriod
-              ? `GSTIN ${activePeriod.taxpayer_gstin} · Synced ${new Date(activePeriod.synced_at).toLocaleString('en-IN')}`
-              : `Select Financial Year & Month to view synced suppliers or sync from GST portal`
+            activeProfile
+              ? `${activeProfile.business_name} · GSTIN ${activeProfile.gstin}${activePeriod ? ` · Synced ${new Date(activePeriod.synced_at).toLocaleString('en-IN')}` : ''}`
+              : activePeriod
+                ? `GSTIN ${activePeriod.taxpayer_gstin} · Synced ${new Date(activePeriod.synced_at).toLocaleString('en-IN')}`
+                : 'Select Financial Year & Month to view synced suppliers or sync from GST portal'
           }
           actions={
             <>
+              <button
+                type="button"
+                onClick={openManageModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs border border-slate-200 shadow-sm transition-colors cursor-pointer"
+              >
+                <Briefcase className="w-3.5 h-3.5" aria-hidden="true" />
+                Manage Profiles
+              </button>
               <button
                 type="button"
                 onClick={openSyncModal}
@@ -603,6 +850,42 @@ export default function Gstr2aDashboard() {
             </>
           }
         />
+
+        {/* Business Profile Switcher */}
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-xs font-bold text-slate-600 shrink-0">Business Profile:</span>
+            {profiles.length === 0 ? (
+              <button
+                type="button"
+                onClick={openManageModal}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Add Business Profile
+              </button>
+            ) : (
+              profiles.map((prof) => {
+                const isSelected = prof.gstin === scopedGstin;
+                return (
+                  <button
+                    key={prof.id || prof.gstin}
+                    type="button"
+                    onClick={() => handleSelectProfile(prof.gstin)}
+                    className={`px-3 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-yellow-400 text-slate-900 border-yellow-500/50 shadow-sm'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    <div className="text-xs font-bold leading-tight">{prof.business_name}</div>
+                    <div className="text-[11px] font-mono opacity-80 leading-tight mt-0.5">{prof.gstin}</div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
 
         {/* Period & Filter Controls */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-3.5 space-y-3">
@@ -757,7 +1040,7 @@ export default function Gstr2aDashboard() {
             type="error"
             title="Could not load GSTR-2A data"
             message={fetchError}
-            onAction={() => loadSuppliersForPeriod(selectedRtnPrd)}
+            onAction={() => loadSuppliersForPeriod(selectedRtnPrd, scopedGstin)}
           />
         ) : !activePeriod && suppliers.length === 0 ? (
           <StatusFeedback
@@ -1217,6 +1500,12 @@ export default function Gstr2aDashboard() {
         </div>
 
         <form onSubmit={handleSyncSubmit} className="p-5 space-y-4 overflow-y-auto text-xs">
+          {activeProfile && (
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <span className="text-slate-600 font-semibold truncate">{activeProfile.business_name}</span>
+              <span className="font-mono font-bold text-slate-900 shrink-0">{activeProfile.gstin}</span>
+            </div>
+          )}
           {/* Month Checkboxes */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -1388,6 +1677,181 @@ export default function Gstr2aDashboard() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Manage Business Profiles Modal */}
+      <Modal open={manageOpen} onClose={handleCloseManageModal} titleId="gst-profiles-title" maxWidth="max-w-lg">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 id="gst-profiles-title" className="text-base font-bold text-slate-900">
+              Manage GST Business Profiles
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Store your business GSTINs in Supabase to switch views cleanly. Passwords are never saved.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setManageOpen(false)}
+            disabled={savingProfile}
+            className="text-slate-400 hover:text-slate-700 px-2 py-1 text-sm font-bold cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 overflow-y-auto text-xs">
+          {profiles.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-bold text-slate-600 uppercase tracking-wider">Saved Businesses</div>
+              {profiles.map((prof) => (
+                <div
+                  key={prof.id || prof.gstin}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <span className="truncate">{prof.business_name}</span>
+                      {prof.is_default && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                          Default
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-mono text-slate-600 mt-0.5">
+                      {prof.gstin}
+                      {prof.gst_username ? ` · User: ${prof.gst_username}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!prof.is_default && (
+                      <button
+                        type="button"
+                        disabled={savingProfile}
+                        onClick={() => handleSetDefaultProfile(prof)}
+                        className="px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+                      >
+                        Set Default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingProfile}
+                      onClick={() => startEditProfile(prof)}
+                      title="Edit profile"
+                      className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingProfile}
+                      onClick={() => handleDeleteProfile(prof)}
+                      title="Remove profile"
+                      className="p-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveProfile} className="pt-3 border-t border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-800">
+                {editingProfileId ? 'Edit Business Profile' : 'Add New Business Profile'}
+              </span>
+              {editingProfileId && (
+                <button
+                  type="button"
+                  onClick={resetProfileForm}
+                  className="text-blue-700 hover:underline font-semibold cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Business Name *</label>
+                <input
+                  type="text"
+                  value={profileNameInput}
+                  onChange={(e) => setProfileNameInput(e.target.value)}
+                  placeholder="e.g. Second Firm Name"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">15-Char GSTIN *</label>
+                <input
+                  type="text"
+                  maxLength={15}
+                  value={profileGstinInput}
+                  onChange={(e) => setProfileGstinInput(e.target.value.toUpperCase())}
+                  placeholder="09ACEFS9894G3ZA"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono uppercase text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">
+                GST Portal Username (optional, auto-fills on Sync)
+              </label>
+              <input
+                type="text"
+                value={profileUserInput}
+                onChange={(e) => setProfileUserInput(e.target.value)}
+                placeholder="GST username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={profileDefaultInput}
+                onChange={(e) => setProfileDefaultInput(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Set as default business
+            </label>
+
+            {profileFormError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 font-medium">
+                {profileFormError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setManageOpen(false)}
+                disabled={savingProfile}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 disabled:opacity-60 text-slate-900 font-bold border border-yellow-500/40 shadow-sm cursor-pointer"
+              >
+                {savingProfile ? 'Saving...' : editingProfileId ? 'Update Profile' : 'Save Profile'}
+              </button>
+            </div>
+          </form>
+        </div>
       </Modal>
     </div>
   );

@@ -91,3 +91,25 @@ CREATE POLICY "Authenticated access to gst_gstr2a_invoices"
   TO authenticated
   USING (true)
   WITH CHECK (true);
+
+CREATE TABLE IF NOT EXISTS public.gst_profiles (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  business_name text NOT NULL,
+  gstin text NOT NULL,
+  gst_username text NOT NULL DEFAULT '',
+  is_default boolean NOT NULL DEFAULT false,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT gst_profiles_pkey PRIMARY KEY (id),
+  CONSTRAINT unique_gst_profile_gstin UNIQUE (gstin)
+);
+
+ALTER TABLE public.gst_profiles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Authenticated access to gst_profiles" ON public.gst_profiles;
+CREATE POLICY "Authenticated access to gst_profiles"
+  ON public.gst_profiles
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
